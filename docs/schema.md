@@ -14,6 +14,7 @@ erDiagram
 
   profiles ||--o{ sessions : owns
   sessions ||--o{ session_pauses : ""
+  sessions ||--o{ session_locations : "start / end"
   sessions ||--o{ session_exercises : ""
   session_exercises ||--o{ sets : ""
   exercises ||--o{ session_exercises : ""
@@ -39,7 +40,7 @@ erDiagram
 | Table | What it holds | Who can read | Who can write |
 |---|---|---|---|
 | `profiles` | username (unique, lowercase), display name, avatar path, home gym | every signed-in user, except across a block | the user (not `id`) |
-| `user_preferences` | time zone, kg/lb, default privacy, weekly goal (sessions/week), streak minimum minutes, rest-timer default, timelapse frame interval | the user | the user |
+| `user_preferences` | time zone, kg/lb, default privacy, weekly goal (sessions/week), streak minimum minutes, rest-timer default | the user | the user |
 | `notification_settings` | one on/off flag per push type | the user | the user |
 | `device_tokens` | APNs tokens (sandbox/production) | the user | via `register_device_token()`; the user can delete |
 
@@ -49,14 +50,20 @@ Signing up creates all three user rows (trigger on `auth.users`).
 
 | Table | What it holds |
 |---|---|
-| `sessions` | mode (stopwatch/countdown/interval + its settings), status (in_progress/paused/completed), start, end, **active_seconds** (from the phone), **total_seconds** (computed), end reason (user / pause_timeout / countdown or intervals complete), privacy, title, gym name, notes, time zone at start, timelapse paths + `edit_settings` JSON, `client_updated_at` for sync |
+| `sessions` | mode (stopwatch/countdown/interval + its settings), status (in_progress/paused/completed), start, end, **active_seconds** (from the phone), **total_seconds** (computed), end reason (user / pause_timeout / countdown or intervals complete), privacy, title, gym name, notes, time zone at start, **start and end check-in photos** (back camera required, front selfie optional, plus when each was taken), `client_updated_at` for sync |
 | `session_pauses` | each pause: start, end, reason (manual / app backgrounded) |
+| `session_locations` | latitude, longitude, accuracy at **start** and **end**. Owner-only: viewers only ever see `gym_name` |
 | `tags`, `session_tags` | the user's own labels ("Push day") on sessions |
 | `session_crews` | which crews a `crew`-privacy session is shared with |
 | `exercises` | ~110 built-in exercises (`owner_id` null) with primary + secondary muscle groups and equipment; plus each user's custom exercises |
 | `session_exercises` | an exercise done in a session, in order |
 | `sets` | reps, **weight_kg**, RPE, warm-up flag, optional duration/distance |
 | `personal_records` | heaviest weight for a rep count, and Epley estimated 1RM; written by the server only (phase 3) |
+
+**Photo rules** (enforced by the database): a session must have a start photo;
+a completed session must have an end photo, unless the server auto-ended it after
+a long pause (`end_reason = 'pause_timeout'`); photo paths must be inside that
+session's own storage folder.
 
 Ids are UUIDs the phone can generate, so a session recorded offline is upserted
 when it syncs. `sets` and `session_exercises` copy `user_id`/`session_id`/`exercise_id`
@@ -77,7 +84,7 @@ without joins.
 ## Privacy rule
 
 Every read of a session, and of anything attached to it (exercises, sets, PRs,
-tags, kudos, comments, the timelapse and thumbnail files), goes through one
+tags, kudos, comments, the check-in photos), goes through one
 function, `private.can_view_session`:
 
 - **Owner**: always.
@@ -86,7 +93,7 @@ function, `private.can_view_session`:
 - **friends**: accepted friends.
 - **crew**: members of the crews the session was shared with, while the owner is still in that crew too.
 
-Pauses are owner-only for every session. Helper functions live in the `private`
+Pauses and exact locations are owner-only for every session. Helper functions live in the `private`
 schema, which the Data API doesn't expose, so clients can't call them to probe
 who's friends with whom.
 
@@ -94,8 +101,7 @@ who's friends with whom.
 
 | Bucket | Path | Access |
 |---|---|---|
-| `timelapses` (private, 500 MB, mp4/mov) | `{user_id}/{session_id}/…` | upload: owner, for a session they own. Read: whoever can see the session |
-| `thumbnails` (private, 5 MB, jpeg) | `{user_id}/{session_id}/…` | same as timelapses |
+| `session-photos` (private, 10 MB, jpeg/heic) | `{user_id}/{session_id}/{start\|end}-{back\|front}.jpg` | upload: owner, for a session they own. Read: whoever can see the session |
 | `avatars` (public read, 5 MB) | `{user_id}/…` | upload: owner |
 
 ## Indexes for the hot paths

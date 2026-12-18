@@ -1,6 +1,6 @@
 -- Users can only write their own data, and integrity rules on sessions and logging.
 begin;
-select plan(29);
+select plan(35);
 
 select tests.create_user('alice', '{"timezone": "America/New_York"}');
 select tests.create_user('bob');
@@ -17,34 +17,69 @@ select is_empty($$ select name from public.exercises where owner_id is null and 
 -- ---------------------------------------------------------------------------
 -- Sessions
 -- ---------------------------------------------------------------------------
+create function tests.photo(p_user text, p_session text, p_file text) returns text language sql stable as $$
+  select tests.uid(p_user) || '/' || p_session || '/' || p_file
+$$;
+
 select tests.login('alice');
+select throws_ok($$ insert into public.sessions (id, started_at) values ('a0000000-0000-4000-8000-000000000001', now()) $$,
+  '23514', null, 'a session must start with a photo');
+select throws_ok($$ insert into public.sessions (id, started_at, start_photo_path, start_photo_taken_at)
+                   values ('a0000000-0000-4000-8000-000000000001', now(),
+                           tests.photo('alice', 'a0000000-0000-4000-8000-000000000099', 'start-back.jpg'), now()) $$,
+  '23514', null, 'photo paths must be inside the session''s own folder');
 select lives_ok($$
-  insert into public.sessions (id, started_at) values ('a0000000-0000-4000-8000-000000000001', now() - interval '1 hour')
-$$, 'alice starts a session');
+  insert into public.sessions (id, started_at, start_photo_path, start_photo_front_path, start_photo_taken_at)
+  values ('a0000000-0000-4000-8000-000000000001', now() - interval '1 hour',
+          tests.photo('alice', 'a0000000-0000-4000-8000-000000000001', 'start-back.jpg'),
+          tests.photo('alice', 'a0000000-0000-4000-8000-000000000001', 'start-front.jpg'),
+          now() - interval '1 hour')
+$$, 'alice starts a session with a dual-camera photo');
 select is((select privacy::text || ' ' || timezone from public.sessions), 'friends America/New_York',
   'privacy and time zone default from preferences');
-select throws_ok($$ insert into public.sessions (started_at) values (now()) $$,
+select throws_ok($$ insert into public.sessions (id, started_at, start_photo_path, start_photo_taken_at)
+                   values ('a0000000-0000-4000-8000-000000000002', now(),
+                           tests.photo('alice', 'a0000000-0000-4000-8000-000000000002', 'start-back.jpg'), now()) $$,
   '23505', null, 'only one running session at a time');
 select throws_ok($$ insert into public.sessions (user_id, started_at) values (tests.uid('bob'), now()) $$,
   '42501', null, 'users cannot create sessions for someone else');
-select throws_ok($$ insert into public.sessions (started_at, timezone, status, ended_at, end_reason)
-                   values (now() - interval '2 hours', 'Nowhere/Land', 'completed', now() - interval '90 minutes', 'user') $$,
+select throws_ok($$ insert into public.sessions (id, started_at, timezone, status, ended_at, end_reason,
+                                                 start_photo_path, start_photo_taken_at, end_photo_path, end_photo_taken_at)
+                   values ('a0000000-0000-4000-8000-000000000003', now() - interval '2 hours', 'Nowhere/Land', 'completed',
+                           now() - interval '90 minutes', 'user',
+                           tests.photo('alice', 'a0000000-0000-4000-8000-000000000003', 'start-back.jpg'), now(),
+                           tests.photo('alice', 'a0000000-0000-4000-8000-000000000003', 'end-back.jpg'), now()) $$,
   '22023', null, 'invalid time zones are rejected');
-select throws_ok($$ update public.sessions set status = 'completed', ended_at = now(), end_reason = 'user', active_seconds = 7200 $$,
+select throws_ok($$ update public.sessions set status = 'completed', ended_at = now(), end_reason = 'user' $$,
+  '23514', null, 'a session must end with a photo');
+select throws_ok($$ update public.sessions set status = 'completed', ended_at = now(), end_reason = 'user', active_seconds = 7200,
+                     end_photo_path = tests.photo('alice', 'a0000000-0000-4000-8000-000000000001', 'end-back.jpg'), end_photo_taken_at = now() $$,
   '23514', null, 'active time cannot exceed wall-clock time');
 select throws_ok($$ update public.sessions set status = 'completed' $$,
   '23514', null, 'a completed session needs an end time');
 select throws_ok($$ update public.sessions set mode = 'interval' $$,
   '23514', null, 'interval mode needs work, rest, and rounds');
-select lives_ok($$ update public.sessions set status = 'completed', ended_at = now(), end_reason = 'user', active_seconds = 3000 $$,
-  'alice ends the session');
+select lives_ok($$ update public.sessions set status = 'completed', ended_at = now(), end_reason = 'user', active_seconds = 3000,
+                     end_photo_path = tests.photo('alice', 'a0000000-0000-4000-8000-000000000001', 'end-back.jpg'), end_photo_taken_at = now() $$,
+  'alice ends the session with a photo');
 select is((select total_seconds from public.sessions), 3600, 'total time is computed from start and end');
 select throws_ok($$ update public.sessions set status = 'in_progress', ended_at = null, end_reason = null $$,
   '22023', null, 'a completed session cannot be reopened');
+select lives_ok($$ insert into public.session_locations (session_id, moment, latitude, longitude, accuracy_m, recorded_at)
+                   values ('a0000000-0000-4000-8000-000000000001', 'start', 40.7, -74.0, 8, now()) $$,
+  'the owner records the start location');
 
 select tests.login('bob');
 update public.sessions set notes = 'pwned';
 delete from public.sessions;
+select throws_ok($$ insert into public.session_locations (session_id, moment, latitude, longitude, recorded_at)
+                   values ('a0000000-0000-4000-8000-000000000001', 'end', 0, 0, now()) $$,
+  '42501', null, 'users cannot record locations on someone else''s session');
+select lives_ok($$ insert into public.sessions (id, started_at, ended_at, status, end_reason, start_photo_path, start_photo_taken_at)
+                   values ('a0000000-0000-4000-8000-000000000005', now() - interval '1 hour', now() - interval '10 minutes',
+                           'completed', 'pause_timeout',
+                           tests.photo('bob', 'a0000000-0000-4000-8000-000000000005', 'start-back.jpg'), now() - interval '1 hour') $$,
+  'a session auto-ended after a long pause needs no end photo');
 select tests.login('alice');
 select ok((select notes is null from public.sessions), 'others cannot edit or delete your session');
 
@@ -108,9 +143,9 @@ select is((select count(*)::int from public.device_tokens), 0,
   'a token re-registered by another account moves to that account');
 
 select tests.login('bob');
-select throws_ok(format($$ insert into storage.objects (bucket_id, name) values ('timelapses', '%s/a0000000-0000-4000-8000-000000000001/v.mp4') $$, tests.uid('alice')),
+select throws_ok(format($$ insert into storage.objects (bucket_id, name) values ('session-photos', '%s/a0000000-0000-4000-8000-000000000001/end-back.jpg') $$, tests.uid('alice')),
   '42501', null, 'users cannot upload into someone else''s folder');
-select throws_ok(format($$ insert into storage.objects (bucket_id, name) values ('timelapses', '%s/a0000000-0000-4000-8000-000000000001/v.mp4') $$, tests.uid('bob')),
+select throws_ok(format($$ insert into storage.objects (bucket_id, name) values ('session-photos', '%s/a0000000-0000-4000-8000-000000000001/end-back.jpg') $$, tests.uid('bob')),
   '42501', null, 'users cannot upload media for a session they don''t own');
 
 select * from finish();

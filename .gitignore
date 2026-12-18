@@ -19,3 +19,9 @@ npm-debug.*
 
 # API local data (SQLite, frames, videos)
 apps/api/data/
+
+# iOS
+ios/Config/Secrets.xcconfig
+xcuserdata/
+DerivedData/
+*.xcuserstate

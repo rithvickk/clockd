@@ -1,6 +1,6 @@
 # Clockd
 
-A gym accountability app for iPhone. Record your workout as a timelapse, log
+A gym accountability app for iPhone. Snap a photo when you start and finish, log
 what you lifted, keep your weekly streak, and stay accountable with friends
 and crews.
 
@@ -18,7 +18,7 @@ apps/              Earlier Expo + Node prototype; superseded by ios/ + supabase/
 
 ## Stack
 
-- iOS 17+, Swift, SwiftUI; AVFoundation for timelapse capture and encoding
+- iOS 17+, Swift, SwiftUI; AVFoundation for dual-camera check-in photos; Core Location
 - Supabase: Postgres, Auth (Sign in with Apple, email magic link), Storage,
   Realtime, Edge Functions (TypeScript) for APNs pushes
 
@@ -27,7 +27,7 @@ apps/              Earlier Expo + Node prototype; superseded by ios/ + supabase/
 1. **Schema, RLS, auth** (done): see [docs/schema.md](docs/schema.md) and [supabase/README.md](supabase/README.md)
 2. Solo workout flow: timer modes, rest timer, pause/resume, logging, offline saving
 3. Stats, PR detection, streaks
-4. Timelapse recording, upload, editing, export
+4. Check-in photos (start and end, dual camera), location, upload, and sharing
 5. Social: friends, crews, feed, presence, kudos, comments, messages, nudges, leaderboards
 6. Push notifications and settings
 

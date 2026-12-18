@@ -6,7 +6,7 @@
 -- dan   is a stranger
 -- eve   is in alice's crew, but alice blocked her
 begin;
-select plan(43);
+select plan(46);
 
 select tests.create_user(n) from unnest(array['alice', 'bob', 'cara', 'dan', 'eve']) n;
 
@@ -31,6 +31,7 @@ create function tests.rows_referencing(p_session uuid) returns int language sql 
         + (select count(*) from public.session_tags      where session_id = p_session)
         + (select count(*) from public.session_crews     where session_id = p_session)
         + (select count(*) from public.session_pauses    where session_id = p_session)
+        + (select count(*) from public.session_locations where session_id = p_session)
         + (select count(*) from storage.objects          where private.storage_session_id(name) = p_session)
   )::int
 $$;
@@ -58,11 +59,14 @@ insert into public.crew_members (crew_id, user_id) values
 
 insert into public.blocks (blocker_id, blocked_id) values (tests.uid('alice'), tests.uid('eve'));
 
-insert into public.sessions (id, user_id, status, started_at, ended_at, end_reason, active_seconds, timezone, privacy)
+insert into public.sessions (id, user_id, status, started_at, ended_at, end_reason, active_seconds, timezone, privacy,
+                             start_photo_path, start_photo_taken_at, end_photo_path, end_photo_taken_at)
 select tests.sid(label), tests.uid('alice'), 'completed',
        '2026-12-01 18:00+00'::timestamptz + (n || ' days')::interval,
        '2026-12-01 19:00+00'::timestamptz + (n || ' days')::interval,
-       'user', 3300, 'UTC', privacy::public.privacy_level
+       'user', 3300, 'UTC', privacy::public.privacy_level,
+       tests.uid('alice') || '/' || tests.sid(label) || '/start-back.jpg', '2026-12-01 18:00+00',
+       tests.uid('alice') || '/' || tests.sid(label) || '/end-back.jpg',   '2026-12-01 19:00+00'
 from (values (1, 'private', 'private'), (2, 'friends', 'friends'),
              (3, 'crew', 'crew'), (4, 'unshared', 'crew')) v(n, label, privacy);
 
@@ -102,16 +106,19 @@ insert into public.session_tags values
   (tests.sid('friends'), 'f0000000-0000-4000-8000-000000000002');
 
 insert into storage.objects (bucket_id, name)
-select bucket, tests.uid('alice') || '/' || id || '/' || file
-from public.sessions, (values ('timelapses', 'video.mp4'), ('thumbnails', 'thumb.jpg')) f(bucket, file);
+select 'session-photos', path from public.sessions, unnest(array[start_photo_path, end_photo_path]) path;
+
+insert into public.session_locations (session_id, moment, user_id, latitude, longitude, accuracy_m, recorded_at)
+select id, m::public.checkin_moment, user_id, 40.7128, -74.0060, 12, started_at
+from public.sessions, unnest(array['start', 'end']) m;
 
 -- ---------------------------------------------------------------------------
 -- Who sees which sessions
 -- ---------------------------------------------------------------------------
 select tests.login('alice');
 select is(tests.visible_sessions(), 'private,friends,crew,unshared', 'alice sees all her sessions');
-select is(tests.rows_referencing(tests.sid('private')), 9,
-  'alice sees all 9 rows attached to her private session (so the leak counter really counts)');
+select is(tests.rows_referencing(tests.sid('private')), 11,
+  'alice sees all 11 rows attached to her private session (so the leak counter really counts)');
 
 select tests.login('bob');
 select is(tests.visible_sessions(), 'friends', 'a friend sees only the friends session');
@@ -146,7 +153,9 @@ select tests.login('bob');
 select is((select count(*)::int from public.sets where session_id = tests.sid('friends')), 1, 'friend sees the sets');
 select is((select count(*)::int from public.personal_records where session_id = tests.sid('friends')), 1, 'friend sees the PR');
 select is((select count(*)::int from storage.objects where private.storage_session_id(name) = tests.sid('friends')), 2,
-  'friend can read the timelapse and thumbnail');
+  'friend can read the start and end photos');
+select is((select count(*)::int from public.session_locations), 0,
+  'exact location is owner-only, even for visible sessions');
 select is((select count(*)::int from public.session_pauses), 0, 'pauses are owner-only, even for visible sessions');
 select is((select array_agg(name order by name) from public.tags), array['Legs'], 'friend sees only tags on visible sessions');
 select is((select array_agg(name order by name) from public.exercises where owner_id is not null), array['Shared Lift'],
@@ -154,6 +163,7 @@ select is((select array_agg(name order by name) from public.exercises where owne
 
 select tests.login('dan');
 select is((select count(*)::int from public.exercises where owner_id is not null), 0, 'stranger sees no custom exercises');
+select is((select count(*)::int from storage.objects), 0, 'stranger sees no photos');
 select is((select count(*)::int from public.tags), 0, 'stranger sees no tags');
 
 -- ---------------------------------------------------------------------------
@@ -166,7 +176,9 @@ select throws_ok($$ insert into public.kudos (session_id) values (tests.sid('pri
 select throws_ok($$ insert into public.comments (session_id, body) values (tests.sid('private'), 'hi') $$,
   '42501', null, 'no comments on a private session');
 select is((select count(*)::int from storage.objects where private.storage_session_id(name) = tests.sid('private')), 0,
-  'friend cannot read the private timelapse');
+  'friend cannot read the private session''s photos');
+select is((select count(*)::int from storage.objects where bucket_id = 'session-photos'), 2,
+  'friend can read exactly the two photos of the one visible session');
 
 select tests.login('dan');
 select throws_ok($$ insert into public.kudos (session_id) values (tests.sid('friends')) $$,
@@ -234,7 +246,7 @@ select is(tests.visible_sessions(), '', 'a viewer who blocks the owner no longer
 -- Deleting a session deletes its media rows' visibility with it.
 select tests.login('alice');
 delete from public.sessions where id = tests.sid('crew');
-select is(tests.rows_referencing(tests.sid('crew')), 2, 'deleting a session cascades to its rows (storage files are removed by the app)');
+select is(tests.rows_referencing(tests.sid('crew')), 2, 'deleting a session cascades to its rows; the owner still sees the 2 photo files to clean up');
 
 -- Signed-out callers see nothing at all.
 select tests.login_anon();
