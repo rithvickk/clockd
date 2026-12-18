@@ -2,7 +2,7 @@
 
 ## Stack
 - **Mobile:** Expo (React Native + TypeScript), one codebase for iOS and Android.
-- **Backend:** none yet. Add `apps/api` when accounts, sync, or social features need one.
+- **Backend:** `apps/api` (Fastify + SQLite + ffmpeg): session time tracking, stats/streaks, and workout timelapse rendering. See [apps/api/README.md](../apps/api/README.md).
 
 ## The hard part: blocking apps
 | Platform | API | Notes |

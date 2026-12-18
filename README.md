@@ -26,7 +26,7 @@ latent-for-gym/
 └── docs/                  # product notes, architecture, decisions
 ```
 
-There's room for more apps later, for example `apps/api` for a backend.
+`apps/api` is the backend (session tracking + timelapse): see [apps/api/README.md](apps/api/README.md).
 
 ## Getting started
 

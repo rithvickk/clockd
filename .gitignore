@@ -16,3 +16,6 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.*
+
+# API local data (SQLite, frames, videos)
+apps/api/data/
