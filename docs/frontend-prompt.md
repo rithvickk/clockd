@@ -133,8 +133,11 @@ paused), `reason`. Update only `ended_at`. Visible to the owner only.
 `moment` (`start`/`end`), `latitude`, `longitude`, `accuracy_m`, `recorded_at`.
 Primary key is (`session_id`, `moment`).
 
-**`exercises`**: read gives the ~110 built-in exercises (`owner_id` null) plus the
-user's custom ones. Create custom: `id`, `name` (unique per user, case-insensitive),
+**`exercises`**: read gives the ~110 built-in exercises (`owner_id` null), the
+user's custom ones, **and friends' custom exercises that appear in sessions the
+user can see**. For the exercise picker, filter to
+`owner_id.is.null,owner_id.eq.<my user id>` (PostgREST `or`); logging someone
+else's custom exercise fails with `42501`. Create custom: `id`, `name` (unique per user, case-insensitive),
 `primary_muscle`, `secondary_muscles` (array), `equipment`, `is_bodyweight`.
 
 **`session_exercises`**: `id`, `session_id`, `exercise_id`, `position`, `notes`.
@@ -152,7 +155,12 @@ Round the displayed value sensibly (e.g. 225 lb must round-trip as 225 lb).
 **`session_tags`**: (`session_id`, `tag_id`); only your own tags on your own sessions.
 **`session_crews`**: (`session_id`, `crew_id`); which crews a `crew`-privacy session is shared with.
 
-**`personal_records`**: read-only. The server will write them (phase 3).
+**`personal_records`**: read-only. The server will write them (phase 3). Columns:
+`id`, `user_id`, `exercise_id`, `session_id`, `set_id`, `kind`, `reps` (null for
+`estimated_1rm`), `value_kg`, `previous_value_kg`, `achieved_at`.
+
+Nullable columns must be optionals in Swift models, or decoding fails. In particular
+`tags.color`, `sessions.client_updated_at`, and every column described as optional.
 
 ### Storage
 
@@ -229,8 +237,17 @@ in-progress session locally so a crash or force-quit restores it.
   changed columns. Don't use merge-upserts: some columns (like ids) aren't
   updatable, so a merge-upsert can fail with `42501`.
 - Keep photo files on disk until their upload succeeds.
-- Errors that retrying won't fix (`23514`, `22023`, `42501`): stop retrying
-  that item, keep it locally, and show the user something actionable.
+- Retry **only** network errors, timeouts, HTTP 5xx, and 429. Every Postgres
+  error (codes starting `22`, `23`, `42`, `P0`, e.g. `23505`, `23503`, `23514`,
+  `22023`, `42501`) and every Storage 4xx is permanent: stop retrying that item,
+  keep it locally, and show the user something actionable. Retrying a permanent
+  error forever blocks the rest of that session's sync, including its completion.
+- Edits and deletes of logged sets and exercises are queued too (update or
+  delete by `id`), not just inserts.
+- **Sign-out** must clear everything local for that user before anyone else can
+  sign in: the active workout, cached history, the sync queue, and pending photo
+  files (warn first if unsynced items exist), and delete this device's row from
+  `device_tokens`.
 
 ## Social (tables exist; the feed/leaderboard functions come in phase 5)
 

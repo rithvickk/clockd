@@ -17,9 +17,9 @@ Thumbs.db
 *.log
 npm-debug.*
 
-
-# iOS
+# iOS / Xcode
 ios/Config/Secrets.xcconfig
-xcuserdata/
-DerivedData/
+ios/**/xcuserdata/
+ios/**/DerivedData/
+ios/.build/
 *.xcuserstate
