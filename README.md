@@ -1,45 +1,38 @@
-# Latent Gym
+# Clockd
 
-Keep your phone out of your workout. Latent Gym blocks distracting apps while
-you're at the gym, so the time you spend there goes into training.
+A gym accountability app for iPhone. Record your workout as a timelapse, log
+what you lifted, keep your weekly streak, and stay accountable with friends
+and crews.
 
 ## Repo layout
 
 ```
-latent-for-gym/
-├── apps/
-│   └── mobile/            # iOS + Android app (Expo, React Native, TypeScript)
-│       ├── App.tsx        # entry component
-│       ├── assets/        # icons, splash, images
-│       └── src/
-│           ├── screens/       # full-page views
-│           ├── components/    # reusable UI pieces
-│           ├── features/      # product logic, one folder per feature
-│           │   ├── blocking/  #   app blocking / Screen Time integration
-│           │   ├── sessions/  #   workout sessions, streaks, stats
-│           │   └── gyms/      #   gym locations, geofencing / check-in
-│           ├── services/      # API clients, storage, native bridges
-│           ├── hooks/         # shared React hooks
-│           ├── theme/         # colors, spacing, typography
-│           ├── types/         # shared TypeScript types
-│           └── utils/         # small helpers
-└── docs/                  # product notes, architecture, decisions
+supabase/          Backend: Postgres schema, RLS policies, storage, auth config, tests
+  migrations/
+  tests/database/  pgTAP tests (privacy, ownership, social rules)
+tools/db-test/     Runs the migrations + tests in PGlite, no Docker needed
+docs/              Schema overview and decisions
+ios/               SwiftUI app (from phase 2)
+apps/              Earlier Expo + Node prototype; superseded by ios/ + supabase/
 ```
 
-`apps/api` is the backend (session tracking + timelapse): see [apps/api/README.md](apps/api/README.md).
+## Stack
 
-## Getting started
+- iOS 17+, Swift, SwiftUI; AVFoundation for timelapse capture and encoding
+- Supabase: Postgres, Auth (Sign in with Apple, email magic link), Storage,
+  Realtime, Edge Functions (TypeScript) for APNs pushes
 
-Requirements: Node.js 20+ and the Expo Go app on your phone.
+## Build phases
+
+1. **Schema, RLS, auth** (done): see [docs/schema.md](docs/schema.md) and [supabase/README.md](supabase/README.md)
+2. Solo workout flow: timer modes, rest timer, pause/resume, logging, offline saving
+3. Stats, PR detection, streaks
+4. Timelapse recording, upload, editing, export
+5. Social: friends, crews, feed, presence, kudos, comments, messages, nudges, leaderboards
+6. Push notifications and settings
+
+## Test the backend
 
 ```bash
-cd apps/mobile
-npm install
-npm start        # scan the QR code with Expo Go
+cd tools/db-test && npm install && npm test
 ```
-
-Typecheck: `npx tsc --noEmit`
-
-> App blocking uses native APIs (Apple's Screen Time / FamilyControls, Android's
-> usage-access APIs) that Expo Go can't run. That part needs a development build:
-> see [docs/architecture.md](docs/architecture.md).

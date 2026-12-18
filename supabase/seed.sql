@@ -1,0 +1,3 @@
+-- Local development seed data (runs on `supabase db reset`, never in production).
+-- Reference data the app needs everywhere, like the exercise catalog, lives in
+-- migrations instead. Users are created by signing in, so this is empty for now.

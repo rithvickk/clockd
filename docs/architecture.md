@@ -2,7 +2,7 @@
 
 ## Stack
 - **Mobile:** Expo (React Native + TypeScript), one codebase for iOS and Android.
-- **Backend:** `apps/api` (Fastify + SQLite + ffmpeg): session time tracking, stats/streaks, and workout timelapse rendering. See [apps/api/README.md](../apps/api/README.md).
+- **Backend:** Supabase. See [schema.md](schema.md) and [supabase/README.md](../supabase/README.md). (`apps/api` was an earlier Node prototype.)
 
 ## The hard part: blocking apps
 | Platform | API | Notes |
