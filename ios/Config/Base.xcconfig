@@ -1,0 +1,2 @@
+// Base configuration loaded by Xcode; includes git-ignored Secrets.xcconfig if present.
+#include? "Secrets.xcconfig"
