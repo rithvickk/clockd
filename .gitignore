@@ -17,12 +17,9 @@ Thumbs.db
 *.log
 npm-debug.*
 
-# API local data (SQLite, frames, videos)
-apps/api/data/
-
 # iOS / Xcode
 ios/Config/Secrets.xcconfig
 ios/**/xcuserdata/
 ios/**/DerivedData/
 ios/.build/
-
+*.xcuserstate
