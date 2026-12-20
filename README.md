@@ -80,7 +80,7 @@ Hosted setup, Sign in with Apple, and magic-link configuration:
 Requires a Mac with Xcode 16+. Supabase keys go in a git-ignored
 `ios/Config/Secrets.xcconfig` (never commit it).
 
-## Roadmap
+## Roadmap and phases 
 
 - [x] **Phase 1: Foundation.** Schema, row-level security, storage, auth config, database tests
 - [ ] **Phase 2: Solo workouts.** Check-in photos, timer modes, rest timer, pause/resume, logging, offline sync
