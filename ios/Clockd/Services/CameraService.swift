@@ -3,6 +3,10 @@ import Foundation
 import Observation
 import UIKit
 
+private struct UncheckedSendableBox<Value>: @unchecked Sendable {
+    let value: Value
+}
+
 struct CapturedDualPhoto: Sendable {
     let backJPEGData: Data
     let frontJPEGData: Data?
@@ -123,8 +127,9 @@ final class CameraService: NSObject {
             multiSession.commitConfiguration()
             self.backOutput = backPhoto
             self.captureSession = multiSession
+            let sessionBox = UncheckedSendableBox(value: multiSession)
             Task.detached(priority: .userInitiated) {
-                multiSession.startRunning()
+                sessionBox.value.startRunning()
             }
             isRunning = true
         } else {
@@ -161,8 +166,9 @@ final class CameraService: NSObject {
         self.frontOutput = nil
         self.isMultiCamActive = false
         self.captureSession = session
+        let sessionBox = UncheckedSendableBox(value: session)
         Task.detached(priority: .userInitiated) {
-            session.startRunning()
+            sessionBox.value.startRunning()
         }
         isRunning = true
     }
@@ -172,8 +178,9 @@ final class CameraService: NSObject {
         captureSession = nil
         isRunning = false
         if let session {
+            let sessionBox = UncheckedSendableBox(value: session)
             Task.detached {
-                session.stopRunning()
+                sessionBox.value.stopRunning()
             }
         }
     }
@@ -264,8 +271,9 @@ extension CameraService: AVCapturePhotoCaptureDelegate {
         error: Error?
     ) {
         let data = photo.fileDataRepresentation()
+        let outputID = ObjectIdentifier(output)
         Task { @MainActor in
-            let isFront = (output === self.frontOutput)
+            let isFront = (self.frontOutput.map(ObjectIdentifier.init) == outputID)
             let cont = isFront ? self.frontContinuation : self.backContinuation
             if isFront {
                 self.frontContinuation = nil

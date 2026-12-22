@@ -50,20 +50,18 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let latest = locations.last
+        let captured = locations.last.map {
+            CapturedLocation(
+                latitude: $0.coordinate.latitude,
+                longitude: $0.coordinate.longitude,
+                accuracyM: $0.horizontalAccuracy,
+                recordedAt: $0.timestamp
+            )
+        }
         Task { @MainActor in
             guard let cont = self.locationContinuation else { return }
             self.locationContinuation = nil
-            if let loc = latest {
-                cont.resume(returning: CapturedLocation(
-                    latitude: loc.coordinate.latitude,
-                    longitude: loc.coordinate.longitude,
-                    accuracyM: loc.horizontalAccuracy,
-                    recordedAt: loc.timestamp
-                ))
-            } else {
-                cont.resume(returning: nil)
-            }
+            cont.resume(returning: captured)
         }
     }
 

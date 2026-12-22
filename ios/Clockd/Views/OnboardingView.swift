@@ -80,8 +80,8 @@ struct OnboardingView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
-                    .background(isValid ? ClockdTheme.amber : Color.zincMuted)
-                    .foregroundStyle(ClockdTheme.obsidian)
+                    .background(isValid ? ClockdTheme.amber : ClockdTheme.surface)
+                    .foregroundStyle(isValid ? ClockdTheme.obsidian : ClockdTheme.textSecondary)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .disabled(!isValid || isSaving)

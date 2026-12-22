@@ -47,14 +47,16 @@ actor StorageService {
 
     func signedSessionPhotoURLs(paths: [String], expiresIn: Int = 3600) async throws -> [String: URL] {
         guard !paths.isEmpty else { return [:] }
-        let urls = try await supabase.storage
+        let signedResults = try await supabase.storage
             .from(Self.sessionPhotosBucket)
             .createSignedURLs(paths: paths, expiresIn: expiresIn)
         var result: [String: URL] = [:]
         let expiry = Date().addingTimeInterval(TimeInterval(expiresIn))
-        for (path, url) in zip(paths, urls) {
-            result[path] = url
-            signedURLCache[path] = (url, expiry)
+        for entry in signedResults {
+            if case .success(let path, let url) = entry {
+                result[path] = url
+                signedURLCache[path] = (url, expiry)
+            }
         }
         return result
     }
