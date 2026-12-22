@@ -33,7 +33,7 @@ Studio runs at http://127.0.0.1:54323 once the stack is up.
    ```bash
    npx supabase login
    npx supabase link --project-ref <your-project-ref>
-   npx supabase db push
+   npx supabase db push --remote   # without --remote it targets the local Docker stack
    ```
 3. **Auth → URL Configuration**: set Site URL and add a redirect URL of
    `clockd://auth-callback`.
