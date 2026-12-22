@@ -68,7 +68,8 @@ session's own storage folder.
 Ids are UUIDs the phone can generate, so a session recorded offline is upserted
 when it syncs. `sets` and `session_exercises` copy `user_id`/`session_id`/`exercise_id`
 from their parent with triggers, so they can't be forged and stats can filter
-without joins.
+without joins. Only the owner can edit or delete them; a set can't move to another
+session exercise, and a session exercise can't move to another session.
 
 ### Social
 

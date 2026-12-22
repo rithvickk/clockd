@@ -153,6 +153,19 @@ else's custom exercise fails with `42501`. Create custom: `id`, `name` (unique p
 `distance_m`, `is_warmup`, `completed_at`. The server copies `session_id`,
 `user_id`, and `exercise_id` from the parent.
 
+**Editing and deleting logged work** (owner only, also after the session is completed):
+
+- `session_exercises`: update `exercise_id`, `position`, `notes`. Changing
+  `exercise_id` moves its sets to the new exercise. `session_id` can't change (`42501`).
+- `sets`: update `position`, `reps`, `weight_kg`, `rpe`, `duration_seconds`,
+  `distance_m`, `is_warmup`, `completed_at`. `session_exercise_id` can't change
+  (`42501`): to move a set, delete it and insert a new one.
+- Delete either by `id`. Deleting a session exercise deletes its sets; deleting a
+  set deletes any personal record it set. Deleting a row that's already gone
+  succeeds with no rows affected, so a retried delete is harmless.
+- Anyone else's update or delete affects zero rows (no error), even for friends
+  who can see the session.
+
 **Weights are always stored in kg.** Convert with `1 lb = 0.45359237 kg`, round
 to 2 decimals for storage, and display in `user_preferences.weight_unit`.
 Round the displayed value sensibly (e.g. 225 lb must round-trip as 225 lb).
