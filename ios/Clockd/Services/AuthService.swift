@@ -17,6 +17,9 @@ final class AuthService {
     var errorMessage: String?
     var magicLinkSentTo: String?
 
+    var onBeforeSignOut: (() async -> Void)?
+    var onAfterSignOut: (() -> Void)?
+
     private var currentNonce: String?
 
     var isSignedIn: Bool { currentUserId != nil }
@@ -141,12 +144,18 @@ final class AuthService {
     }
 
     func signOut() async {
+        // Delete device_tokens row while still authenticated before signing out.
+        if let onBeforeSignOut {
+            await onBeforeSignOut()
+        }
         try? await supabase.auth.signOut()
+        onAfterSignOut?()
         currentUserId = nil
         profile = nil
         preferences = nil
         notificationSettings = nil
         magicLinkSentTo = nil
+        errorMessage = nil
     }
 
     // MARK: - Account Records & Onboarding

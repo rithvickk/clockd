@@ -9,6 +9,10 @@ enum SyncOperationKind: String, Codable, Sendable {
     case workoutSetInsert
     case sessionTagInsert
     case sessionCrewInsert
+    case sessionExerciseUpdate
+    case workoutSetUpdate
+    case workoutSetDelete
+    case sessionExerciseDelete
     case photoUpload
     case sessionPauseUpdate
     case sessionUpdate
@@ -23,6 +27,10 @@ enum SyncOperationKind: String, Codable, Sendable {
         case .workoutSetInsert: return 23
         case .sessionTagInsert: return 24
         case .sessionCrewInsert: return 25
+        case .sessionExerciseUpdate: return 26
+        case .workoutSetUpdate: return 27
+        case .workoutSetDelete: return 28
+        case .sessionExerciseDelete: return 29
         case .photoUpload: return 30
         case .sessionPauseUpdate: return 40
         case .sessionUpdate: return 41

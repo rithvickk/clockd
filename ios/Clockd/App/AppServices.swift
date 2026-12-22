@@ -18,6 +18,12 @@ final class AppServices {
     let social: SocialService
     let stats: StatsProviding
 
+    var hasUnsyncedItems: Bool {
+        sync.pendingCount > 0
+            || !sync.permanentFailures.isEmpty
+            || workout.activeSnapshot != nil
+    }
+
     init(config: AppConfig, modelContext: ModelContext) {
         self.config = config
         let client = SupabaseClientProvider.makeClient(config: config)
@@ -32,19 +38,32 @@ final class AppServices {
             modelContext: modelContext
         )
 
-        self.auth = AuthService(supabase: client)
-        self.camera = CameraService()
-        self.location = locationService
-        self.notifications = notificationService
-        self.storage = storageService
-        self.sync = syncEngine
-        self.workout = WorkoutEngine(
+        let authService = AuthService(supabase: client)
+        let workoutEngine = WorkoutEngine(
             supabase: client,
             syncEngine: syncEngine,
             locationService: locationService,
             notificationService: notificationService
         )
-        self.social = SocialService(supabase: client)
+        let socialService = SocialService(supabase: client)
+
+        authService.onBeforeSignOut = {
+            await notificationService.unregisterCurrentDeviceToken()
+        }
+        authService.onAfterSignOut = {
+            workoutEngine.clearLocalState()
+            syncEngine.clearAll()
+            socialService.clearLocalState()
+        }
+
+        self.auth = authService
+        self.camera = CameraService()
+        self.location = locationService
+        self.notifications = notificationService
+        self.storage = storageService
+        self.sync = syncEngine
+        self.workout = workoutEngine
+        self.social = socialService
         self.stats = MockStatsProvider()
     }
 }

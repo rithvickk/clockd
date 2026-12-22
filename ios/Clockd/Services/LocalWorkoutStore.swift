@@ -79,4 +79,13 @@ enum LocalWorkoutStore {
         let url = photosDirectory.appendingPathComponent(fileName)
         try? FileManager.default.removeItem(at: url)
     }
+
+    static func clearAllPendingPhotos() {
+        let fm = FileManager.default
+        if let files = try? fm.contentsOfDirectory(at: photosDirectory, includingPropertiesForKeys: nil) {
+            for fileURL in files {
+                try? fm.removeItem(at: fileURL)
+            }
+        }
+    }
 }

@@ -115,7 +115,7 @@ struct WorkoutSessionRecord: Codable, Identifiable, Sendable, Equatable {
     var endPhotoPath: String?
     var endPhotoFrontPath: String?
     var endPhotoTakenAt: Date?
-    var clientUpdatedAt: Date
+    var clientUpdatedAt: Date?
     var createdAt: Date?
     var updatedAt: Date?
 
@@ -309,7 +309,7 @@ struct ExerciseInsertPayload: Codable, Sendable {
 struct SessionExerciseRecord: Codable, Identifiable, Sendable, Equatable {
     let id: UUID
     let sessionId: UUID
-    let exerciseId: UUID
+    var exerciseId: UUID
     var position: Int
     var notes: String?
 
@@ -319,6 +319,26 @@ struct SessionExerciseRecord: Codable, Identifiable, Sendable, Equatable {
         case exerciseId = "exercise_id"
         case position
         case notes
+    }
+}
+
+/// Updatable columns on `public.session_exercises`: `exercise_id`, `position`, `notes`.
+struct SessionExerciseUpdatePayload: Codable, Sendable {
+    var exerciseId: UUID?
+    var position: Int?
+    var notes: String?
+
+    enum CodingKeys: String, CodingKey {
+        case exerciseId = "exercise_id"
+        case position
+        case notes
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(exerciseId, forKey: .exerciseId)
+        try container.encodeIfPresent(position, forKey: .position)
+        try container.encode(notes, forKey: .notes)
     }
 }
 
@@ -332,7 +352,7 @@ struct WorkoutSetRecord: Codable, Identifiable, Sendable, Equatable {
     var durationSeconds: Int?
     var distanceM: Double?
     var isWarmup: Bool
-    var completedAt: Date
+    var completedAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -348,10 +368,45 @@ struct WorkoutSetRecord: Codable, Identifiable, Sendable, Equatable {
     }
 }
 
+/// Updatable columns on `public.sets`: `position`, `reps`, `weight_kg`, `rpe`, `duration_seconds`, `distance_m`, `is_warmup`, `completed_at`.
+struct WorkoutSetUpdatePayload: Codable, Sendable {
+    var position: Int?
+    var reps: Int?
+    var weightKg: Double?
+    var rpe: Double?
+    var durationSeconds: Int?
+    var distanceM: Double?
+    var isWarmup: Bool?
+    var completedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case position
+        case reps
+        case weightKg = "weight_kg"
+        case rpe
+        case durationSeconds = "duration_seconds"
+        case distanceM = "distance_m"
+        case isWarmup = "is_warmup"
+        case completedAt = "completed_at"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(position, forKey: .position)
+        try container.encode(reps, forKey: .reps)
+        try container.encode(weightKg, forKey: .weightKg)
+        try container.encode(rpe, forKey: .rpe)
+        try container.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
+        try container.encodeIfPresent(distanceM, forKey: .distanceM)
+        try container.encodeIfPresent(isWarmup, forKey: .isWarmup)
+        try container.encodeIfPresent(completedAt, forKey: .completedAt)
+    }
+}
+
 struct TagRecord: Codable, Identifiable, Sendable, Equatable {
     let id: UUID
     let name: String
-    let color: String
+    let color: String?
 }
 
 struct SessionTagPayload: Codable, Sendable {
@@ -377,17 +432,23 @@ struct SessionCrewPayload: Codable, Sendable {
 struct PersonalRecord: Codable, Identifiable, Sendable, Equatable {
     let id: UUID
     let exerciseId: UUID
+    let sessionId: UUID
+    let setId: UUID
     let kind: PRKind
-    let value: Double
     let reps: Int?
+    let valueKg: Double
+    let previousValueKg: Double?
     let achievedAt: Date
 
     enum CodingKeys: String, CodingKey {
         case id
         case exerciseId = "exercise_id"
+        case sessionId = "session_id"
+        case setId = "set_id"
         case kind
-        case value
         case reps
+        case valueKg = "value_kg"
+        case previousValueKg = "previous_value_kg"
         case achievedAt = "achieved_at"
     }
 }

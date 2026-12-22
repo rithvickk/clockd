@@ -14,6 +14,7 @@ final class WorkoutEngine {
     var localHistory: [WorkoutSessionRecord] = []
     var catalogExercises: [ExerciseRecord] = []
     var userTags: [TagRecord] = []
+    var isStarting = false
     var errorMessage: String?
 
     static let pauseTimeoutSeconds: TimeInterval = 20 * 60
@@ -32,13 +33,28 @@ final class WorkoutEngine {
         self.localHistory = LocalWorkoutStore.loadLocalHistory()
     }
 
+    func clearLocalState() {
+        notificationService.cancelPauseTimeoutReminder()
+        activeSnapshot = nil
+        localHistory = []
+        catalogExercises = []
+        userTags = []
+        isStarting = false
+        errorMessage = nil
+        LocalWorkoutStore.saveActiveSnapshot(nil)
+        LocalWorkoutStore.saveLocalHistory([])
+        LocalWorkoutStore.clearAllPendingPhotos()
+    }
+
     // MARK: - Reference Catalogs
 
     func loadCatalogs(userId: UUID) async {
+        let userIdLower = userId.uuidString.lowercased()
         do {
             let exercises: [ExerciseRecord] = try await supabase
                 .from("exercises")
                 .select()
+                .or("owner_id.is.null,owner_id.eq.\(userIdLower)")
                 .order("name", ascending: true)
                 .execute()
                 .value
@@ -47,7 +63,7 @@ final class WorkoutEngine {
             let tags: [TagRecord] = try await supabase
                 .from("tags")
                 .select()
-                .eq("user_id", value: userId.uuidString.lowercased())
+                .eq("user_id", value: userIdLower)
                 .order("name", ascending: true)
                 .execute()
                 .value
@@ -56,7 +72,7 @@ final class WorkoutEngine {
             let remoteSessions: [WorkoutSessionRecord] = try await supabase
                 .from("sessions")
                 .select()
-                .eq("user_id", value: userId.uuidString.lowercased())
+                .eq("user_id", value: userIdLower)
                 .eq("status", value: SessionStatus.completed.rawValue)
                 .order("started_at", ascending: false)
                 .limit(40)
@@ -112,7 +128,7 @@ final class WorkoutEngine {
         }
     }
 
-    func createTag(name: String, colorHex: String) async -> TagRecord? {
+    func createTag(name: String, colorHex: String?) async -> TagRecord? {
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(30))
         guard !trimmed.isEmpty else { return nil }
         let id = UUID()
@@ -150,10 +166,14 @@ final class WorkoutEngine {
         crewIds: [UUID],
         startPhoto: CapturedDualPhoto
     ) async {
+        // Set before any await to prevent double-taps from creating duplicate sessions.
+        guard !isStarting else { return }
         guard activeSnapshot == nil else {
             errorMessage = "A workout session is already running."
             return
         }
+        isStarting = true
+        defer { isStarting = false }
         errorMessage = nil
 
         let sessionId = UUID()
@@ -175,7 +195,6 @@ final class WorkoutEngine {
             ? StorageService.sessionPhotoPath(userId: userId, sessionId: sessionId, fileName: "start-front.jpg")
             : nil
 
-        let location = await locationService.requestOneShotLocation()
         let now = startPhoto.takenAt
         let tz = TimeZone.current.identifier
         let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -245,18 +264,6 @@ final class WorkoutEngine {
         )
         syncEngine.enqueue(sessionId: sessionId, kind: .sessionInsert, targetId: sessionId, payload: insertPayload)
 
-        if let location {
-            let locPayload = SessionLocationInsertPayload(
-                sessionId: sessionId,
-                moment: .start,
-                latitude: location.latitude,
-                longitude: location.longitude,
-                accuracyM: location.accuracyM,
-                recordedAt: location.recordedAt
-            )
-            syncEngine.enqueue(sessionId: sessionId, kind: .sessionLocationInsert, payload: locPayload)
-        }
-
         syncEngine.enqueue(
             sessionId: sessionId,
             kind: .photoUpload,
@@ -291,6 +298,26 @@ final class WorkoutEngine {
                     sessionId: sessionId,
                     kind: .sessionCrewInsert,
                     payload: SessionCrewPayload(sessionId: sessionId, crewId: crewId)
+                )
+            }
+        }
+
+        // Fetch location in parallel instead of blocking session start.
+        Task { [weak self] in
+            guard let self else { return }
+            if let location = await self.locationService.requestOneShotLocation() {
+                let locPayload = SessionLocationInsertPayload(
+                    sessionId: sessionId,
+                    moment: .start,
+                    latitude: location.latitude,
+                    longitude: location.longitude,
+                    accuracyM: location.accuracyM,
+                    recordedAt: location.recordedAt
+                )
+                self.syncEngine.enqueue(
+                    sessionId: sessionId,
+                    kind: .sessionLocationInsert,
+                    payload: locPayload
                 )
             }
         }
@@ -467,6 +494,55 @@ final class WorkoutEngine {
         return item
     }
 
+    func updateSessionExercise(id: UUID, exerciseId: UUID? = nil, notes: String?) {
+        guard var snapshot = activeSnapshot,
+              let idx = snapshot.sessionExercises.firstIndex(where: { $0.id == id })
+        else { return }
+
+        let cleanedNotes = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let boundedNotes = (cleanedNotes?.isEmpty == false) ? String(cleanedNotes!.prefix(1000)) : nil
+
+        if let exerciseId {
+            snapshot.sessionExercises[idx].exerciseId = exerciseId
+        }
+        snapshot.sessionExercises[idx].notes = boundedNotes
+
+        activeSnapshot = snapshot
+        LocalWorkoutStore.saveActiveSnapshot(snapshot)
+
+        syncEngine.enqueue(
+            sessionId: snapshot.session.id,
+            kind: .sessionExerciseUpdate,
+            targetId: id,
+            payload: SessionExerciseUpdateOperationPayload(
+                id: id,
+                update: SessionExerciseUpdatePayload(
+                    exerciseId: exerciseId,
+                    position: snapshot.sessionExercises[idx].position,
+                    notes: boundedNotes
+                )
+            )
+        )
+    }
+
+    func deleteSessionExercise(id: UUID) {
+        guard var snapshot = activeSnapshot,
+              snapshot.sessionExercises.contains(where: { $0.id == id })
+        else { return }
+
+        snapshot.sessionExercises.removeAll { $0.id == id }
+        snapshot.sets.removeAll { $0.sessionExerciseId == id }
+        activeSnapshot = snapshot
+        LocalWorkoutStore.saveActiveSnapshot(snapshot)
+
+        syncEngine.enqueue(
+            sessionId: snapshot.session.id,
+            kind: .sessionExerciseDelete,
+            targetId: id,
+            payload: DeleteByIdOperationPayload(id: id)
+        )
+    }
+
     func logSet(
         sessionExerciseId: UUID,
         reps: Int?,
@@ -505,6 +581,65 @@ final class WorkoutEngine {
             kind: .workoutSetInsert,
             targetId: setRecord.id,
             payload: setRecord
+        )
+    }
+
+    func updateSet(
+        id: UUID,
+        reps: Int?,
+        weightValue: Double?,
+        weightUnit: WeightUnit,
+        rpe: Double?,
+        isWarmup: Bool
+    ) {
+        guard var snapshot = activeSnapshot,
+              let idx = snapshot.sets.firstIndex(where: { $0.id == id })
+        else { return }
+
+        let storedKg = weightValue.map { WeightConverter.toStorageKg($0, from: weightUnit) }
+        snapshot.sets[idx].reps = reps
+        snapshot.sets[idx].weightKg = storedKg
+        snapshot.sets[idx].rpe = rpe
+        snapshot.sets[idx].isWarmup = isWarmup
+
+        let updatedSet = snapshot.sets[idx]
+        activeSnapshot = snapshot
+        LocalWorkoutStore.saveActiveSnapshot(snapshot)
+
+        syncEngine.enqueue(
+            sessionId: snapshot.session.id,
+            kind: .workoutSetUpdate,
+            targetId: id,
+            payload: WorkoutSetUpdateOperationPayload(
+                id: id,
+                update: WorkoutSetUpdatePayload(
+                    position: updatedSet.position,
+                    reps: updatedSet.reps,
+                    weightKg: updatedSet.weightKg,
+                    rpe: updatedSet.rpe,
+                    durationSeconds: updatedSet.durationSeconds,
+                    distanceM: updatedSet.distanceM,
+                    isWarmup: updatedSet.isWarmup,
+                    completedAt: updatedSet.completedAt
+                )
+            )
+        )
+    }
+
+    func deleteSet(id: UUID) {
+        guard var snapshot = activeSnapshot,
+              snapshot.sets.contains(where: { $0.id == id })
+        else { return }
+
+        snapshot.sets.removeAll { $0.id == id }
+        activeSnapshot = snapshot
+        LocalWorkoutStore.saveActiveSnapshot(snapshot)
+
+        syncEngine.enqueue(
+            sessionId: snapshot.session.id,
+            kind: .workoutSetDelete,
+            targetId: id,
+            payload: DeleteByIdOperationPayload(id: id)
         )
     }
 
