@@ -98,7 +98,9 @@ user, and sending them fails with a permission error (`42501`).
 
 **`user_preferences`** (own only; update only): `timezone`, `weight_unit`,
 `default_privacy`, `weekly_goal_sessions` (1–7, default 3),
-`streak_min_active_minutes` (5–240, default 30), `rest_timer_default_seconds` (10–900, default 90).
+`streak_min_active_minutes` (5–240, default 30), `rest_timer_default_seconds` (10–900, default 90),
+`block_apps_during_workouts` (boolean, default `false`), `allow_unlock_anyway` (boolean, default `true`).
+Which apps to block is a Screen Time selection that stays on the device; it is not stored on the server.
 
 **`notification_settings`** (own only; update only): booleans `friend_requests`,
 `kudos`, `comments`, `messages`, `nudges`, `friend_started_workout`, `streak_reminder`.
@@ -120,9 +122,13 @@ user, and sending them fails with a permission error (`42501`).
 | `title` (≤100), `gym_name` (≤100), `notes` (≤5000) | optional. `gym_name` is the only location info other users see |
 | `start_photo_path`, `start_photo_front_path`, `start_photo_taken_at` | **start photo required** on insert (front is optional) |
 | `end_photo_path`, `end_photo_front_path`, `end_photo_taken_at` | **required when completing**, unless `end_reason = pause_timeout` |
+| `apps_blocked` | boolean, default `false`. Set `true` when apps were blocked during this session |
+| `unlock_count` | integer ≥ 0, default 0. How many times the user unlocked the blocked apps anyway. Send the device's running total, not an increment |
 | `client_updated_at` | when the user last changed it on the device |
 
 Read-only: `user_id`, `total_seconds` (computed), `created_at`, `updated_at`.
+Everyone who can see a session (see Privacy) sees all of these columns, including
+`apps_blocked` and `unlock_count`.
 Only one session per user can be `in_progress`/`paused` at a time (`23505` otherwise).
 `active_seconds` can't exceed wall-clock time plus 60 seconds (`23514`).
 
@@ -146,6 +152,19 @@ else's custom exercise fails with `42501`. Create custom: `id`, `name` (unique p
 `weight_kg` (0–1500, 2 decimals), `rpe` (1–10), `duration_seconds`,
 `distance_m`, `is_warmup`, `completed_at`. The server copies `session_id`,
 `user_id`, and `exercise_id` from the parent.
+
+**Editing and deleting logged work** (owner only, also after the session is completed):
+
+- `session_exercises`: update `exercise_id`, `position`, `notes`. Changing
+  `exercise_id` moves its sets to the new exercise. `session_id` can't change (`42501`).
+- `sets`: update `position`, `reps`, `weight_kg`, `rpe`, `duration_seconds`,
+  `distance_m`, `is_warmup`, `completed_at`. `session_exercise_id` can't change
+  (`42501`): to move a set, delete it and insert a new one.
+- Delete either by `id`. Deleting a session exercise deletes its sets; deleting a
+  set deletes any personal record it set. Deleting a row that's already gone
+  succeeds with no rows affected, so a retried delete is harmless.
+- Anyone else's update or delete affects zero rows (no error), even for friends
+  who can see the session.
 
 **Weights are always stored in kg.** Convert with `1 lb = 0.45359237 kg`, round
 to 2 decimals for storage, and display in `user_preferences.weight_unit`.
@@ -210,8 +229,13 @@ Bucket **`avatars`** (public read): `{user_id}/avatar.jpg`; store the path in
 5. **Auto-end**: if a session has been paused for more than **20 minutes**, end
    it with `ended_at` = the moment the pause started, `end_reason = pause_timeout`,
    and no end photo. Check on resume, on launch, and with a local notification
-   at the 20-minute mark. (A server job will do the same in phase 2 for phones
-   that never come back.)
+   at the 20-minute mark. The server does the same every minute for phones that
+   never come back: it sets `status = completed`, `ended_at` = the open pause's
+   `started_at`, `end_reason = pause_timeout`, caps `active_seconds` at the time
+   before the pause, and closes the open pause (`ended_at` = its `started_at`).
+   So when the app comes back, a queued resume fails with `22023` (a completed
+   session can't be reopened): treat it as permanent, drop that session's queued
+   pause/resume items, and re-fetch the session row from the server.
 6. **Finish**: take the end photo (required), get the end location, then update
    the session: `status = completed`, `ended_at`, `end_reason`
    (`user`/`countdown_complete`/`intervals_complete`), final `active_seconds`,

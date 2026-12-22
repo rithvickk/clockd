@@ -40,7 +40,7 @@ erDiagram
 | Table | What it holds | Who can read | Who can write |
 |---|---|---|---|
 | `profiles` | username (unique, lowercase), display name, avatar path, home gym | every signed-in user, except across a block | the user (not `id`) |
-| `user_preferences` | time zone, kg/lb, default privacy, weekly goal (sessions/week), streak minimum minutes, rest-timer default | the user | the user |
+| `user_preferences` | time zone, kg/lb, default privacy, weekly goal (sessions/week), streak minimum minutes, rest-timer default, app blocking during workouts (on/off) and whether unlocking anyway is allowed | the user | the user |
 | `notification_settings` | one on/off flag per push type | the user | the user |
 | `device_tokens` | APNs tokens (sandbox/production) | the user | via `register_device_token()`; the user can delete |
 
@@ -50,7 +50,7 @@ Signing up creates all three user rows (trigger on `auth.users`).
 
 | Table | What it holds |
 |---|---|
-| `sessions` | mode (stopwatch/countdown/interval + its settings), status (in_progress/paused/completed), start, end, **active_seconds** (from the phone), **total_seconds** (computed), end reason (user / pause_timeout / countdown or intervals complete), privacy, title, gym name, notes, time zone at start, **start and end check-in photos** (back camera required, front selfie optional, plus when each was taken), `client_updated_at` for sync |
+| `sessions` | mode (stopwatch/countdown/interval + its settings), status (in_progress/paused/completed), start, end, **active_seconds** (from the phone), **total_seconds** (computed), end reason (user / pause_timeout / countdown or intervals complete), privacy, title, gym name, notes, time zone at start, **app blocking** (whether apps were blocked, how many times the user unlocked anyway; visible to viewers), **start and end check-in photos** (back camera required, front selfie optional, plus when each was taken), `client_updated_at` for sync |
 | `session_pauses` | each pause: start, end, reason (manual / app backgrounded) |
 | `session_locations` | latitude, longitude, accuracy at **start** and **end**. Owner-only: viewers only ever see `gym_name` |
 | `tags`, `session_tags` | the user's own labels ("Push day") on sessions |
@@ -68,7 +68,8 @@ session's own storage folder.
 Ids are UUIDs the phone can generate, so a session recorded offline is upserted
 when it syncs. `sets` and `session_exercises` copy `user_id`/`session_id`/`exercise_id`
 from their parent with triggers, so they can't be forged and stats can filter
-without joins.
+without joins. Only the owner can edit or delete them; a set can't move to another
+session exercise, and a session exercise can't move to another session.
 
 ### Social
 
@@ -104,6 +105,12 @@ who's friends with whom.
 | `session-photos` (private, 10 MB, jpeg/heic) | `{user_id}/{session_id}/{start\|end}-{back\|front}.jpg` | upload: owner, for a session they own. Read: whoever can see the session |
 | `avatars` (public read, 5 MB) | `{user_id}/…` | upload: owner |
 
+## Scheduled jobs (pg_cron)
+
+| Job | Schedule | What it does |
+|---|---|---|
+| `auto-end-paused-sessions` | every minute | `private.auto_end_paused_sessions()`: completes every session whose open pause started more than 20 minutes ago. `ended_at` = the pause start, `end_reason = 'pause_timeout'` (no end photo needed), `active_seconds` capped at the time before the pause, and the open pause closed at the same moment. Sessions marked paused with no open pause row on the server are left for the phone |
+
 ## Indexes for the hot paths
 
 | Query | Index |
@@ -116,10 +123,11 @@ who's friends with whom.
 | Unread count | `messages (recipient_id, created_at) where read_at is null` |
 | Friend lookups | unique `friendships (least(a,b), greatest(a,b))` |
 | One running session per user | unique `sessions (user_id) where in_progress or paused` |
+| Auto-end job | `sessions (id) where paused`, `session_pauses (session_id, started_at desc) where ended_at is null` |
 
 ## Coming in later phases
 
-- Phase 2: auto-end after 20 minutes paused (`pg_cron` job), sync conflict handling.
+- Phase 2: sync conflict handling.
 - Phase 3: stats views/functions, streak calculation, PR detection trigger.
 - Phase 5: feed and leaderboard functions, Realtime presence and message channels.
 - Phase 6: notification Edge Function and the triggers that call it.
