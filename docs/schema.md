@@ -40,7 +40,7 @@ erDiagram
 | Table | What it holds | Who can read | Who can write |
 |---|---|---|---|
 | `profiles` | username (unique, lowercase), display name, avatar path, home gym | every signed-in user, except across a block | the user (not `id`) |
-| `user_preferences` | time zone, kg/lb, default privacy, weekly goal (sessions/week), streak minimum minutes, rest-timer default | the user | the user |
+| `user_preferences` | time zone, kg/lb, default privacy, weekly goal (sessions/week), streak minimum minutes, rest-timer default, app blocking during workouts (on/off) and whether unlocking anyway is allowed | the user | the user |
 | `notification_settings` | one on/off flag per push type | the user | the user |
 | `device_tokens` | APNs tokens (sandbox/production) | the user | via `register_device_token()`; the user can delete |
 
@@ -50,7 +50,7 @@ Signing up creates all three user rows (trigger on `auth.users`).
 
 | Table | What it holds |
 |---|---|
-| `sessions` | mode (stopwatch/countdown/interval + its settings), status (in_progress/paused/completed), start, end, **active_seconds** (from the phone), **total_seconds** (computed), end reason (user / pause_timeout / countdown or intervals complete), privacy, title, gym name, notes, time zone at start, **start and end check-in photos** (back camera required, front selfie optional, plus when each was taken), `client_updated_at` for sync |
+| `sessions` | mode (stopwatch/countdown/interval + its settings), status (in_progress/paused/completed), start, end, **active_seconds** (from the phone), **total_seconds** (computed), end reason (user / pause_timeout / countdown or intervals complete), privacy, title, gym name, notes, time zone at start, **app blocking** (whether apps were blocked, how many times the user unlocked anyway; visible to viewers), **start and end check-in photos** (back camera required, front selfie optional, plus when each was taken), `client_updated_at` for sync |
 | `session_pauses` | each pause: start, end, reason (manual / app backgrounded) |
 | `session_locations` | latitude, longitude, accuracy at **start** and **end**. Owner-only: viewers only ever see `gym_name` |
 | `tags`, `session_tags` | the user's own labels ("Push day") on sessions |

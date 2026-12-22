@@ -98,7 +98,9 @@ user, and sending them fails with a permission error (`42501`).
 
 **`user_preferences`** (own only; update only): `timezone`, `weight_unit`,
 `default_privacy`, `weekly_goal_sessions` (1–7, default 3),
-`streak_min_active_minutes` (5–240, default 30), `rest_timer_default_seconds` (10–900, default 90).
+`streak_min_active_minutes` (5–240, default 30), `rest_timer_default_seconds` (10–900, default 90),
+`block_apps_during_workouts` (boolean, default `false`), `allow_unlock_anyway` (boolean, default `true`).
+Which apps to block is a Screen Time selection that stays on the device; it is not stored on the server.
 
 **`notification_settings`** (own only; update only): booleans `friend_requests`,
 `kudos`, `comments`, `messages`, `nudges`, `friend_started_workout`, `streak_reminder`.
@@ -120,9 +122,13 @@ user, and sending them fails with a permission error (`42501`).
 | `title` (≤100), `gym_name` (≤100), `notes` (≤5000) | optional. `gym_name` is the only location info other users see |
 | `start_photo_path`, `start_photo_front_path`, `start_photo_taken_at` | **start photo required** on insert (front is optional) |
 | `end_photo_path`, `end_photo_front_path`, `end_photo_taken_at` | **required when completing**, unless `end_reason = pause_timeout` |
+| `apps_blocked` | boolean, default `false`. Set `true` when apps were blocked during this session |
+| `unlock_count` | integer ≥ 0, default 0. How many times the user unlocked the blocked apps anyway. Send the device's running total, not an increment |
 | `client_updated_at` | when the user last changed it on the device |
 
 Read-only: `user_id`, `total_seconds` (computed), `created_at`, `updated_at`.
+Everyone who can see a session (see Privacy) sees all of these columns, including
+`apps_blocked` and `unlock_count`.
 Only one session per user can be `in_progress`/`paused` at a time (`23505` otherwise).
 `active_seconds` can't exceed wall-clock time plus 60 seconds (`23514`).
 
