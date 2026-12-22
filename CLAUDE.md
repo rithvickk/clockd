@@ -55,7 +55,7 @@ Never commit keys. The iOS app reads `SUPABASE_URL` and
 - Run the tests before every PR: `cd tools/db-test && npm install && npm test`
   (no Docker needed). They must all pass.
 - After a migration is merged, apply it to the hosted project with
-  `npx supabase db push`.
+  `npx supabase db push --remote` (without `--remote` the CLI targets a local Docker stack).
 - Stats, streaks, PRs, feed, and leaderboards are computed in Postgres, never
   on the phone.
 
