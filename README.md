@@ -1,5 +1,7 @@
 # Clockd
 
+[![iOS build](https://github.com/rithvickk/clockd/actions/workflows/ios-build.yml/badge.svg)](https://github.com/rithvickk/clockd/actions/workflows/ios-build.yml)
+
 **Show up. Clock in. Prove it.**
 
 Clockd is a gym accountability app for iPhone. You snap a photo when you start

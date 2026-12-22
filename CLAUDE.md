@@ -68,6 +68,10 @@ Never commit keys. The iOS app reads `SUPABASE_URL` and
 - Offline first: every write goes through the sync queue; creates are inserts
   with `ignoreDuplicates`, changes are updates by `id`. Retry only network
   errors, 5xx, and 429; Postgres errors are permanent.
+- Nobody on the team has a Mac: GitHub Actions compiles the app on every pull
+  request that touches `ios/` (`.github/workflows/ios-build.yml`). The PR's
+  **iOS build** check must be green before merging. Its run page lists every
+  error and warning; fix them from that list.
 - Build with no warnings. The camera and Screen Time don't work in the
   Simulator; test those on a device.
 
