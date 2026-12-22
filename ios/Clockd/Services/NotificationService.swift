@@ -9,6 +9,7 @@ final class NotificationService {
     private let config: AppConfig
 
     private static let pauseTimeoutNotificationID = "clockd.pause.timeout.20m"
+    private static let storedDeviceTokenKey = "clockd.registered_device_token"
 
     init(supabase: SupabaseClient, config: AppConfig) {
         self.supabase = supabase
@@ -25,6 +26,7 @@ final class NotificationService {
 
     func registerDeviceToken(_ deviceToken: Data) async {
         let hexToken = deviceToken.map { String(format: "%02x", $0) }.joined()
+        UserDefaults.standard.set(hexToken, forKey: Self.storedDeviceTokenKey)
         let params = RegisterDeviceTokenParams(
             pToken: hexToken,
             pEnvironment: config.apnsEnvironment,
@@ -33,6 +35,21 @@ final class NotificationService {
         _ = try? await supabase
             .rpc("register_device_token", params: params)
             .execute()
+    }
+
+    /// Deletes this device's `device_tokens` row while still authenticated.
+    func unregisterCurrentDeviceToken() async {
+        guard let hexToken = UserDefaults.standard.string(forKey: Self.storedDeviceTokenKey),
+              !hexToken.isEmpty
+        else { return }
+
+        _ = try? await supabase
+            .from("device_tokens")
+            .delete()
+            .eq("token", value: hexToken)
+            .execute()
+
+        UserDefaults.standard.removeObject(forKey: Self.storedDeviceTokenKey)
     }
 
     func schedulePauseTimeoutReminder(pauseStartedAt: Date) {

@@ -19,6 +19,16 @@ final class SocialService {
         self.supabase = supabase
     }
 
+    func clearLocalState() {
+        friendships = []
+        friendProfiles = [:]
+        blockedUserIds = []
+        crews = []
+        crewMembersByCrew = [:]
+        errorMessage = nil
+        statusBanner = nil
+    }
+
     func refreshAll(myUserId: UUID) async {
         errorMessage = nil
         do {

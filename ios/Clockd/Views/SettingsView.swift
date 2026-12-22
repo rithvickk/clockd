@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var homeGym = ""
     @State private var newTagName = ""
     @State private var selectedAvatarItem: PhotosPickerItem?
+    @State private var showSignOutWarning = false
 
     var body: some View {
         NavigationStack {
@@ -146,12 +147,24 @@ struct SettingsView: View {
 
                 Section {
                     Button("Sign Out", role: .destructive) {
-                        Task { await services.auth.signOut() }
+                        if services.hasUnsyncedItems {
+                            showSignOutWarning = true
+                        } else {
+                            Task { await services.auth.signOut() }
+                        }
                     }
                 }
             }
             .navigationTitle("Profile & Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .alert("Unsynced Workout Data", isPresented: $showSignOutWarning) {
+                Button("Sign Out & Discard", role: .destructive) {
+                    Task { await services.auth.signOut() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(signOutWarningMessage)
+            }
             .onAppear {
                 displayName = services.auth.profile?.displayName ?? ""
                 homeGym = services.auth.profile?.homeGym ?? ""
@@ -177,6 +190,19 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var signOutWarningMessage: String {
+        var parts: [String] = []
+        if services.workout.activeSnapshot != nil {
+            parts.append("an active workout")
+        }
+        let queued = services.sync.pendingCount + services.sync.permanentFailures.count
+        if queued > 0 {
+            parts.append("\(queued) unsynced item(s)")
+        }
+        let detail = parts.isEmpty ? "unsynced local data" : parts.joined(separator: " and ")
+        return "You have \(detail). Signing out clears your local workout, history, sync queue, and pending photos."
     }
 
     private func notifToggle(_ title: String, binding: Binding<Bool>) -> some View {

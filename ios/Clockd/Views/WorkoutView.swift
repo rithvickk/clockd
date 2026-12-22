@@ -62,9 +62,13 @@ struct WorkoutView: View {
                             }
 
                             Button {
+                                guard !services.workout.isStarting else { return }
                                 showStartCamera = true
                             } label: {
-                                Label("Take Start Photo & Clock In", systemImage: "camera.fill")
+                                Label(
+                                    services.workout.isStarting ? "Starting…" : "Take Start Photo & Clock In",
+                                    systemImage: "camera.fill"
+                                )
                                     .fontWeight(.semibold)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 52)
@@ -72,6 +76,7 @@ struct WorkoutView: View {
                                     .foregroundStyle(ClockdTheme.obsidian)
                                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
+                            .disabled(services.workout.isStarting)
                         }
                         .padding()
                     }
@@ -442,6 +447,7 @@ private struct ActiveWorkoutBody: View {
                     SessionExerciseCard(
                         sessionExercise: item,
                         exerciseName: services.workout.catalogExercises.first(where: { $0.id == item.exerciseId })?.name ?? "Exercise",
+                        catalogExercises: services.workout.catalogExercises,
                         sets: snapshot.sets
                             .filter { $0.sessionExerciseId == item.id }
                             .sorted { $0.position < $1.position },
@@ -456,6 +462,29 @@ private struct ActiveWorkoutBody: View {
                                 isWarmup: isWarmup,
                                 restTimerDefaultSeconds: defaultRestSeconds
                             )
+                        },
+                        onUpdateExercise: { newExerciseId, notes in
+                            services.workout.updateSessionExercise(
+                                id: item.id,
+                                exerciseId: newExerciseId,
+                                notes: notes
+                            )
+                        },
+                        onDeleteExercise: {
+                            services.workout.deleteSessionExercise(id: item.id)
+                        },
+                        onUpdateSet: { setId, reps, weight, rpe, isWarmup in
+                            services.workout.updateSet(
+                                id: setId,
+                                reps: reps,
+                                weightValue: weight,
+                                weightUnit: weightUnit,
+                                rpe: rpe,
+                                isWarmup: isWarmup
+                            )
+                        },
+                        onDeleteSet: { setId in
+                            services.workout.deleteSet(id: setId)
                         }
                     )
                 }
@@ -475,44 +504,99 @@ private struct ActiveWorkoutBody: View {
 private struct SessionExerciseCard: View {
     let sessionExercise: SessionExerciseRecord
     let exerciseName: String
+    let catalogExercises: [ExerciseRecord]
     let sets: [WorkoutSetRecord]
     let weightUnit: WeightUnit
     let onAddSet: (Int?, Double?, Double?, Bool) -> Void
+    let onUpdateExercise: (UUID?, String?) -> Void
+    let onDeleteExercise: () -> Void
+    let onUpdateSet: (UUID, Int?, Double?, Double?, Bool) -> Void
+    let onDeleteSet: (UUID) -> Void
 
     @State private var weightText = "135"
     @State private var repsText = "8"
     @State private var rpeText = ""
     @State private var isWarmup = false
+    @State private var editingSet: WorkoutSetRecord?
+    @State private var showEditExercise = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(exerciseName)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(ClockdTheme.textPrimary)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(exerciseName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ClockdTheme.textPrimary)
+                    if let notes = sessionExercise.notes, !notes.isEmpty {
+                        Text(notes)
+                            .font(.caption2)
+                            .foregroundStyle(ClockdTheme.textSecondary)
+                    }
+                }
+                Spacer()
+                Menu {
+                    Button {
+                        showEditExercise = true
+                    } label: {
+                        Label("Edit Notes / Swap Exercise", systemImage: "pencil")
+                    }
+                    Button(role: .destructive) {
+                        onDeleteExercise()
+                    } label: {
+                        Label("Delete Exercise", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.subheadline)
+                        .foregroundStyle(ClockdTheme.textSecondary)
+                        .padding(4)
+                }
+            }
 
             ForEach(Array(sets.enumerated()), id: \.element.id) { idx, set in
-                HStack {
-                    Text(set.isWarmup ? "W" : "\(idx + 1)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(set.isWarmup ? ClockdTheme.amber : ClockdTheme.textSecondary)
-                        .frame(width: 22, alignment: .leading)
+                HStack(spacing: 8) {
+                    Button {
+                        editingSet = set
+                    } label: {
+                        HStack {
+                            Text(set.isWarmup ? "W" : "\(idx + 1)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(set.isWarmup ? ClockdTheme.amber : ClockdTheme.textSecondary)
+                                .frame(width: 22, alignment: .leading)
 
-                    if let kg = set.weightKg {
-                        Text(WeightConverter.formatted(kg, unit: weightUnit))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(ClockdTheme.textPrimary)
+                            if let kg = set.weightKg {
+                                Text(WeightConverter.formatted(kg, unit: weightUnit))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(ClockdTheme.textPrimary)
+                            }
+                            if let reps = set.reps {
+                                Text("× \(reps)")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(ClockdTheme.textSecondary)
+                            }
+                            Spacer()
+                            if let rpe = set.rpe {
+                                Text("RPE \(String(format: "%.1f", rpe))")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(ClockdTheme.textSecondary)
+                            }
+                            Image(systemName: "pencil")
+                                .font(.caption2)
+                                .foregroundStyle(ClockdTheme.textSecondary)
+                        }
                     }
-                    if let reps = set.reps {
-                        Text("× \(reps)")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(ClockdTheme.textSecondary)
+                    .buttonStyle(.plain)
+
+                    Button {
+                        onDeleteSet(set.id)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption2)
+                            .foregroundStyle(ClockdTheme.danger)
+                            .padding(4)
                     }
-                    Spacer()
-                    if let rpe = set.rpe {
-                        Text("RPE \(String(format: "%.1f", rpe))")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(ClockdTheme.textSecondary)
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Delete set")
                 }
             }
 
@@ -563,6 +647,170 @@ private struct SessionExerciseCard: View {
         .padding(12)
         .background(ClockdTheme.obsidian)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .sheet(item: $editingSet) { set in
+            EditSetSheet(
+                set: set,
+                weightUnit: weightUnit,
+                onSave: { reps, weight, rpe, warmup in
+                    onUpdateSet(set.id, reps, weight, rpe, warmup)
+                },
+                onDelete: {
+                    onDeleteSet(set.id)
+                }
+            )
+        }
+        .sheet(isPresented: $showEditExercise) {
+            EditSessionExerciseSheet(
+                sessionExercise: sessionExercise,
+                catalogExercises: catalogExercises,
+                onSave: { newExerciseId, notes in
+                    onUpdateExercise(newExerciseId, notes)
+                },
+                onDelete: onDeleteExercise
+            )
+        }
+    }
+}
+
+private struct EditSetSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let set: WorkoutSetRecord
+    let weightUnit: WeightUnit
+    let onSave: (Int?, Double?, Double?, Bool) -> Void
+    let onDelete: () -> Void
+
+    @State private var weightText: String
+    @State private var repsText: String
+    @State private var rpeText: String
+    @State private var isWarmup: Bool
+
+    init(
+        set: WorkoutSetRecord,
+        weightUnit: WeightUnit,
+        onSave: @escaping (Int?, Double?, Double?, Bool) -> Void,
+        onDelete: @escaping () -> Void
+    ) {
+        self.set = set
+        self.weightUnit = weightUnit
+        self.onSave = onSave
+        self.onDelete = onDelete
+
+        if let kg = set.weightKg {
+            let val = WeightConverter.fromStorageKg(kg, to: weightUnit)
+            let formatted = val.truncatingRemainder(dividingBy: 1.0) == 0 ? "\(Int(val))" : String(format: "%.1f", val)
+            _weightText = State(initialValue: formatted)
+        } else {
+            _weightText = State(initialValue: "")
+        }
+        _repsText = State(initialValue: set.reps.map(String.init) ?? "")
+        _rpeText = State(initialValue: set.rpe.map { String(format: "%.1f", $0) } ?? "")
+        _isWarmup = State(initialValue: set.isWarmup)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Set Details") {
+                    TextField("Weight (\(weightUnit.rawValue))", text: $weightText)
+                        .keyboardType(.decimalPad)
+                    TextField("Reps", text: $repsText)
+                        .keyboardType(.numberPad)
+                    TextField("RPE (1–10)", text: $rpeText)
+                        .keyboardType(.decimalPad)
+                    Toggle("Warm-up Set", isOn: $isWarmup)
+                        .tint(ClockdTheme.amber)
+                }
+
+                Section {
+                    Button("Delete Set", role: .destructive) {
+                        onDelete()
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Edit Set")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        onSave(
+                            Int(repsText),
+                            Double(weightText),
+                            Double(rpeText),
+                            isWarmup
+                        )
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct EditSessionExerciseSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let sessionExercise: SessionExerciseRecord
+    let catalogExercises: [ExerciseRecord]
+    let onSave: (UUID?, String?) -> Void
+    let onDelete: () -> Void
+
+    @State private var selectedExerciseId: UUID
+    @State private var notesText: String
+
+    init(
+        sessionExercise: SessionExerciseRecord,
+        catalogExercises: [ExerciseRecord],
+        onSave: @escaping (UUID?, String?) -> Void,
+        onDelete: @escaping () -> Void
+    ) {
+        self.sessionExercise = sessionExercise
+        self.catalogExercises = catalogExercises
+        self.onSave = onSave
+        self.onDelete = onDelete
+        _selectedExerciseId = State(initialValue: sessionExercise.exerciseId)
+        _notesText = State(initialValue: sessionExercise.notes ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Exercise") {
+                    if !catalogExercises.isEmpty {
+                        Picker("Movement", selection: $selectedExerciseId) {
+                            ForEach(catalogExercises) { ex in
+                                Text(ex.name).tag(ex.id)
+                            }
+                        }
+                    }
+                    TextField("Exercise notes (optional)", text: $notesText, axis: .vertical)
+                        .lineLimit(2...5)
+                }
+
+                Section {
+                    Button("Delete Exercise & Sets", role: .destructive) {
+                        onDelete()
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Edit Exercise")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        let changedExerciseId = selectedExerciseId == sessionExercise.exerciseId ? nil : selectedExerciseId
+                        onSave(changedExerciseId, notesText)
+                        dismiss()
+                    }
+                }
+            }
+        }
     }
 }
 

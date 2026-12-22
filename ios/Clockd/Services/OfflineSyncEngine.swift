@@ -14,6 +14,20 @@ struct PauseUpdateOperationPayload: Codable, Sendable {
     let endedAt: Date
 }
 
+struct SessionExerciseUpdateOperationPayload: Codable, Sendable {
+    let id: UUID
+    let update: SessionExerciseUpdatePayload
+}
+
+struct WorkoutSetUpdateOperationPayload: Codable, Sendable {
+    let id: UUID
+    let update: WorkoutSetUpdatePayload
+}
+
+struct DeleteByIdOperationPayload: Codable, Sendable {
+    let id: UUID
+}
+
 @MainActor
 @Observable
 final class OfflineSyncEngine {
@@ -100,6 +114,17 @@ final class OfflineSyncEngine {
         refreshQueueStats()
     }
 
+    func clearAll() {
+        let descriptor = FetchDescriptor<QueuedSyncOperation>()
+        if let allOps = try? modelContext.fetch(descriptor) {
+            for op in allOps {
+                modelContext.delete(op)
+            }
+            try? modelContext.save()
+        }
+        refreshQueueStats()
+    }
+
     func drainQueue() async {
         guard isOnline, !isSyncing else { return }
         isSyncing = true
@@ -110,14 +135,35 @@ final class OfflineSyncEngine {
 
         let descriptor = FetchDescriptor<QueuedSyncOperation>(
             predicate: #Predicate { !$0.isPermanentFailure },
-            sortBy: [
-                SortDescriptor(\.sessionId),
-                SortDescriptor(\.orderRank),
-                SortDescriptor(\.sequenceNumber),
-            ]
+            sortBy: [SortDescriptor(\.sequenceNumber)]
         )
 
-        guard let ops = try? modelContext.fetch(descriptor), !ops.isEmpty else { return }
+        guard let fetchedOps = try? modelContext.fetch(descriptor), !fetchedOps.isEmpty else { return }
+
+        // Order sessions by each session's first sequence number, not by sessionId.
+        var firstSequenceBySession: [UUID: Int64] = [:]
+        for op in fetchedOps {
+            if let existing = firstSequenceBySession[op.sessionId] {
+                if op.sequenceNumber < existing {
+                    firstSequenceBySession[op.sessionId] = op.sequenceNumber
+                }
+            } else {
+                firstSequenceBySession[op.sessionId] = op.sequenceNumber
+            }
+        }
+
+        let ops = fetchedOps.sorted { lhs, rhs in
+            let lhsSessionOrder = firstSequenceBySession[lhs.sessionId] ?? lhs.sequenceNumber
+            let rhsSessionOrder = firstSequenceBySession[rhs.sessionId] ?? rhs.sequenceNumber
+            if lhsSessionOrder != rhsSessionOrder {
+                return lhsSessionOrder < rhsSessionOrder
+            }
+            if lhs.orderRank != rhs.orderRank {
+                return lhs.orderRank < rhs.orderRank
+            }
+            return lhs.sequenceNumber < rhs.sequenceNumber
+        }
+
         let now = Date()
 
         // Track sessions whose earlier prerequisite failed so dependent ops wait in order.
@@ -136,7 +182,7 @@ final class OfflineSyncEngine {
                 try? modelContext.save()
             } catch {
                 let mapped = PostgrestErrorMapper.map(error, context: op.kindRaw)
-                if mapped.isPermanent && (mapped.code == "23514" || mapped.code == "22023" || mapped.code == "42501") {
+                if mapped.isPermanent {
                     op.isPermanentFailure = true
                     op.lastErrorCode = mapped.code
                     op.lastErrorMessage = mapped.userMessage
@@ -204,6 +250,38 @@ final class OfflineSyncEngine {
             try await supabase
                 .from("session_crews")
                 .upsert(payload, onConflict: "session_id,crew_id", ignoreDuplicates: true)
+                .execute()
+
+        case .sessionExerciseUpdate:
+            let payload = try decoder.decode(SessionExerciseUpdateOperationPayload.self, from: op.payloadJSON)
+            try await supabase
+                .from("session_exercises")
+                .update(payload.update)
+                .eq("id", value: payload.id.uuidString.lowercased())
+                .execute()
+
+        case .workoutSetUpdate:
+            let payload = try decoder.decode(WorkoutSetUpdateOperationPayload.self, from: op.payloadJSON)
+            try await supabase
+                .from("sets")
+                .update(payload.update)
+                .eq("id", value: payload.id.uuidString.lowercased())
+                .execute()
+
+        case .workoutSetDelete:
+            let payload = try decoder.decode(DeleteByIdOperationPayload.self, from: op.payloadJSON)
+            try await supabase
+                .from("sets")
+                .delete()
+                .eq("id", value: payload.id.uuidString.lowercased())
+                .execute()
+
+        case .sessionExerciseDelete:
+            let payload = try decoder.decode(DeleteByIdOperationPayload.self, from: op.payloadJSON)
+            try await supabase
+                .from("session_exercises")
+                .delete()
+                .eq("id", value: payload.id.uuidString.lowercased())
                 .execute()
 
         case .photoUpload:
