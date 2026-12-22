@@ -308,7 +308,7 @@
 			name = Debug;
 		};
 		K00000000000000000000002 /* Release */ = {
-			isa = PBXBuildConfiguration;
+			isa = XCBuildConfiguration;
 			baseConfigurationReference = C00000000000000000000002 /* Base.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -376,7 +376,7 @@
 
 /* Begin XCConfigurationList section */
 		L00000000000000000000001 /* Build configuration list for PBXProject "Clockd" */ = {
-			isa = PBXConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				K00000000000000000000001 /* Debug */,
 				K00000000000000000000002 /* Release */,
@@ -385,7 +385,7 @@
 			defaultConfigurationName = Release;
 		};
 		L00000000000000000000002 /* Build configuration list for PBXNativeTarget "Clockd" */ = {
-			isa = PBXConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				K00000000000000000000003 /* Debug */,
 				K00000000000000000000004 /* Release */,
