@@ -210,8 +210,13 @@ Bucket **`avatars`** (public read): `{user_id}/avatar.jpg`; store the path in
 5. **Auto-end**: if a session has been paused for more than **20 minutes**, end
    it with `ended_at` = the moment the pause started, `end_reason = pause_timeout`,
    and no end photo. Check on resume, on launch, and with a local notification
-   at the 20-minute mark. (A server job will do the same in phase 2 for phones
-   that never come back.)
+   at the 20-minute mark. The server does the same every minute for phones that
+   never come back: it sets `status = completed`, `ended_at` = the open pause's
+   `started_at`, `end_reason = pause_timeout`, caps `active_seconds` at the time
+   before the pause, and closes the open pause (`ended_at` = its `started_at`).
+   So when the app comes back, a queued resume fails with `22023` (a completed
+   session can't be reopened): treat it as permanent, drop that session's queued
+   pause/resume items, and re-fetch the session row from the server.
 6. **Finish**: take the end photo (required), get the end location, then update
    the session: `status = completed`, `ended_at`, `end_reason`
    (`user`/`countdown_complete`/`intervals_complete`), final `active_seconds`,

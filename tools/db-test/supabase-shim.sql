@@ -68,3 +68,27 @@ grant select on storage.buckets to authenticated, service_role;
 create function storage.foldername(name text) returns text[] language sql immutable as $$
   select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1]
 $$;
+
+-- cron: stand-in for pg_cron, which PGlite doesn't ship. Records scheduled jobs
+-- in cron.job (same columns tests read on the real extension); nothing runs.
+create schema cron;
+
+create table cron.job (
+  jobid    bigserial primary key,
+  schedule text not null,
+  command  text not null,
+  jobname  text unique,
+  active   boolean not null default true
+);
+
+create function cron.schedule(job_name text, schedule text, command text) returns bigint
+language sql as $$
+  insert into cron.job (jobname, schedule, command) values (job_name, schedule, command)
+  on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command
+  returning jobid
+$$;
+
+create function cron.unschedule(job_name text) returns boolean
+language sql as $$
+  with d as (delete from cron.job where jobname = job_name returning 1) select exists (select 1 from d)
+$$;

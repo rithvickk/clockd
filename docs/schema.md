@@ -104,6 +104,12 @@ who's friends with whom.
 | `session-photos` (private, 10 MB, jpeg/heic) | `{user_id}/{session_id}/{start\|end}-{back\|front}.jpg` | upload: owner, for a session they own. Read: whoever can see the session |
 | `avatars` (public read, 5 MB) | `{user_id}/…` | upload: owner |
 
+## Scheduled jobs (pg_cron)
+
+| Job | Schedule | What it does |
+|---|---|---|
+| `auto-end-paused-sessions` | every minute | `private.auto_end_paused_sessions()`: completes every session whose open pause started more than 20 minutes ago. `ended_at` = the pause start, `end_reason = 'pause_timeout'` (no end photo needed), `active_seconds` capped at the time before the pause, and the open pause closed at the same moment. Sessions marked paused with no open pause row on the server are left for the phone |
+
 ## Indexes for the hot paths
 
 | Query | Index |
@@ -116,10 +122,11 @@ who's friends with whom.
 | Unread count | `messages (recipient_id, created_at) where read_at is null` |
 | Friend lookups | unique `friendships (least(a,b), greatest(a,b))` |
 | One running session per user | unique `sessions (user_id) where in_progress or paused` |
+| Auto-end job | `sessions (id) where paused`, `session_pauses (session_id, started_at desc) where ended_at is null` |
 
 ## Coming in later phases
 
-- Phase 2: auto-end after 20 minutes paused (`pg_cron` job), sync conflict handling.
+- Phase 2: sync conflict handling.
 - Phase 3: stats views/functions, streak calculation, PR detection trigger.
 - Phase 5: feed and leaderboard functions, Realtime presence and message channels.
 - Phase 6: notification Edge Function and the triggers that call it.
