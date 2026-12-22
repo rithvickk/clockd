@@ -54,6 +54,7 @@ struct WorkoutView: View {
                             modePickerCard
                             detailsCard
                             privacyAndTagsCard
+                            appBlockingStatusBanner
 
                             if let err = services.workout.errorMessage {
                                 Text(err)
@@ -108,6 +109,10 @@ struct WorkoutView: View {
                             gymName: gymName,
                             tagIds: Array(selectedTagIds),
                             crewIds: Array(selectedCrewIds),
+                            blockAppsDuringWorkouts: services.auth.preferences?.blockAppsDuringWorkouts
+                                ?? ClockdSharedStore.blockAppsDuringWorkouts,
+                            allowUnlockAnyway: services.auth.preferences?.allowUnlockAnyway
+                                ?? ClockdSharedStore.allowUnlockAnyway,
                             startPhoto: photo
                         )
                     }
@@ -250,6 +255,30 @@ struct WorkoutView: View {
         }
         .clockdCard()
     }
+
+    private var appBlockingStatusBanner: some View {
+        let blockEnabled = services.auth.preferences?.blockAppsDuringWorkouts ?? ClockdSharedStore.blockAppsDuringWorkouts
+        return HStack(spacing: 10) {
+            Image(systemName: blockEnabled ? "lock.shield.fill" : "lock.shield")
+                .foregroundStyle(blockEnabled ? ClockdTheme.amber : ClockdTheme.textSecondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(blockEnabled ? "App Blocking Enabled" : "App Blocking Off")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ClockdTheme.textPrimary)
+                Text(
+                    blockEnabled
+                        ? (services.appBlocking.hasSelectedApps
+                           ? services.appBlocking.selectedSummary
+                           : "Select apps to shield in Settings")
+                        : "Enable in Settings to shield distracting apps"
+                )
+                .font(.caption2)
+                .foregroundStyle(ClockdTheme.textSecondary)
+            }
+            Spacer()
+        }
+        .clockdCard()
+    }
 }
 
 private struct ActiveWorkoutBody: View {
@@ -364,6 +393,35 @@ private struct ActiveWorkoutBody: View {
                 Text("Auto-ends in \(formatHMS(autoEndRemaining)) if left paused")
                     .font(.caption2.monospaced())
                     .foregroundStyle(ClockdTheme.amber)
+            }
+
+            if snapshot.session.appsBlocked {
+                HStack(spacing: 8) {
+                    Image(systemName: services.appBlocking.isShieldApplied ? "lock.shield.fill" : "lock.open.fill")
+                        .font(.caption)
+                        .foregroundStyle(ClockdTheme.amber)
+                    Text(
+                        services.appBlocking.isShieldApplied
+                            ? (snapshot.session.unlockCount > 0
+                                ? "Apps Shielded • \(snapshot.session.unlockCount) unlock(s)"
+                                : "Apps Shielded")
+                            : "Shield Unlocked • \(snapshot.session.unlockCount)×"
+                    )
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(ClockdTheme.textSecondary)
+                    Spacer()
+                    if !services.appBlocking.isShieldApplied {
+                        Button("Re-lock") {
+                            services.appBlocking.relockDuringWorkout()
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(ClockdTheme.amber.opacity(0.18))
+                        .foregroundStyle(ClockdTheme.amber)
+                        .clipShape(Capsule())
+                    }
+                }
             }
 
             HStack(spacing: 10) {

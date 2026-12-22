@@ -43,6 +43,8 @@ final class OfflineSyncEngine {
     var pendingCount = 0
     var permanentFailures: [QueuedSyncOperation] = []
 
+    var onSessionAutoEndedByServer: ((WorkoutSessionRecord) -> Void)?
+
     private var sequenceCounter: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
 
     private let encoder: JSONEncoder = {
@@ -182,7 +184,15 @@ final class OfflineSyncEngine {
                 try? modelContext.save()
             } catch {
                 let mapped = PostgrestErrorMapper.map(error, context: op.kindRaw)
-                if mapped.isPermanent {
+                if mapped.code == "22023",
+                   op.kind == .sessionPauseInsert || op.kind == .sessionPauseUpdate || op.kind == .sessionUpdate
+                {
+                    // Server auto-ended the paused session (completed sessions cannot be reopened).
+                    // Drop this session's queued pause/resume items and re-fetch the authoritative row.
+                    dropPauseAndResumeOperations(for: op.sessionId)
+                    blockedSessions.insert(op.sessionId)
+                    await refetchAndReconcileSession(sessionId: op.sessionId)
+                } else if mapped.isPermanent {
                     op.isPermanentFailure = true
                     op.lastErrorCode = mapped.code
                     op.lastErrorMessage = mapped.userMessage
@@ -313,6 +323,36 @@ final class OfflineSyncEngine {
                 .update(payload.update)
                 .eq("id", value: payload.targetId.uuidString.lowercased())
                 .execute()
+        }
+    }
+
+    private func dropPauseAndResumeOperations(for sessionId: UUID) {
+        let descriptor = FetchDescriptor<QueuedSyncOperation>(
+            predicate: #Predicate { $0.sessionId == sessionId }
+        )
+        if let ops = try? modelContext.fetch(descriptor) {
+            for item in ops where item.kind == .sessionPauseInsert
+                || item.kind == .sessionPauseUpdate
+                || item.kind == .sessionUpdate
+            {
+                modelContext.delete(item)
+            }
+            try? modelContext.save()
+        }
+    }
+
+    private func refetchAndReconcileSession(sessionId: UUID) async {
+        do {
+            let serverSession: WorkoutSessionRecord = try await supabase
+                .from("sessions")
+                .select()
+                .eq("id", value: sessionId.uuidString.lowercased())
+                .single()
+                .execute()
+                .value
+            onSessionAutoEndedByServer?(serverSession)
+        } catch {
+            // If offline while refetching, next online launch/catalog sync reconciles.
         }
     }
 

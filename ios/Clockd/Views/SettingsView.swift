@@ -1,3 +1,4 @@
+import FamilyControls
 import PhotosUI
 import SwiftUI
 
@@ -8,6 +9,7 @@ struct SettingsView: View {
     @State private var homeGym = ""
     @State private var newTagName = ""
     @State private var selectedAvatarItem: PhotosPickerItem?
+    @State private var showFamilyPicker = false
     @State private var showSignOutWarning = false
 
     var body: some View {
@@ -83,6 +85,62 @@ struct SettingsView: View {
                                 Task { await services.auth.updatePreferences(prefs) }
                             }
                         ), in: 10...900, step: 15)
+                    }
+
+                    Section("App Blocking (Screen Time)") {
+                        HStack {
+                            Text("Screen Time Access")
+                            Spacer()
+                            Text(screenTimeStatusLabel(services.appBlocking.authorizationStatus))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(
+                                    services.appBlocking.authorizationStatus == .approved
+                                        ? ClockdTheme.amber
+                                        : ClockdTheme.textSecondary
+                                )
+                        }
+
+                        if services.appBlocking.authorizationStatus != .approved {
+                            Button("Authorize Screen Time") {
+                                Task { await services.appBlocking.requestAuthorization() }
+                            }
+                        }
+
+                        Toggle("Block Apps During Workouts", isOn: Binding(
+                            get: { prefs.blockAppsDuringWorkouts },
+                            set: { newVal in
+                                prefs.blockAppsDuringWorkouts = newVal
+                                Task { await services.auth.updatePreferences(prefs) }
+                            }
+                        ))
+                        .tint(ClockdTheme.amber)
+
+                        Toggle("Allow Unlock Anyway", isOn: Binding(
+                            get: { prefs.allowUnlockAnyway },
+                            set: { newVal in
+                                prefs.allowUnlockAnyway = newVal
+                                Task { await services.auth.updatePreferences(prefs) }
+                            }
+                        ))
+                        .tint(ClockdTheme.amber)
+
+                        Button {
+                            showFamilyPicker = true
+                        } label: {
+                            HStack {
+                                Text("Blocked Apps")
+                                Spacer()
+                                Text(services.appBlocking.selectedSummary)
+                                    .font(.caption)
+                                    .foregroundStyle(ClockdTheme.textSecondary)
+                            }
+                        }
+
+                        if let err = services.appBlocking.errorMessage {
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(ClockdTheme.danger)
+                        }
                     }
                 }
 
@@ -168,7 +226,15 @@ struct SettingsView: View {
             .onAppear {
                 displayName = services.auth.profile?.displayName ?? ""
                 homeGym = services.auth.profile?.homeGym ?? ""
+                services.appBlocking.refreshStatus()
             }
+            .familyActivityPicker(
+                isPresented: $showFamilyPicker,
+                selection: Binding(
+                    get: { services.appBlocking.selection },
+                    set: { services.appBlocking.updateSelection($0) }
+                )
+            )
             .onChange(of: selectedAvatarItem) { _, newItem in
                 guard let newItem, let userId = services.auth.currentUserId else { return }
                 Task {
@@ -208,5 +274,14 @@ struct SettingsView: View {
     private func notifToggle(_ title: String, binding: Binding<Bool>) -> some View {
         Toggle(title, isOn: binding)
             .tint(ClockdTheme.amber)
+    }
+
+    private func screenTimeStatusLabel(_ status: AuthorizationStatus) -> String {
+        switch status {
+        case .approved: "Approved"
+        case .denied: "Denied"
+        case .notDetermined: "Not Authorized"
+        @unknown default: "Unknown"
+        }
     }
 }

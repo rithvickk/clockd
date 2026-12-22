@@ -9,6 +9,7 @@ final class WorkoutEngine {
     private let syncEngine: OfflineSyncEngine
     private let locationService: LocationService
     private let notificationService: NotificationService
+    private let appBlocking: AppBlockingService
 
     var activeSnapshot: LocalActiveWorkoutSnapshot?
     var localHistory: [WorkoutSessionRecord] = []
@@ -23,18 +24,21 @@ final class WorkoutEngine {
         supabase: SupabaseClient,
         syncEngine: OfflineSyncEngine,
         locationService: LocationService,
-        notificationService: NotificationService
+        notificationService: NotificationService,
+        appBlocking: AppBlockingService
     ) {
         self.supabase = supabase
         self.syncEngine = syncEngine
         self.locationService = locationService
         self.notificationService = notificationService
+        self.appBlocking = appBlocking
         self.activeSnapshot = LocalWorkoutStore.loadActiveSnapshot()
         self.localHistory = LocalWorkoutStore.loadLocalHistory()
     }
 
     func clearLocalState() {
         notificationService.cancelPauseTimeoutReminder()
+        appBlocking.endWorkoutBlocking()
         activeSnapshot = nil
         localHistory = []
         catalogExercises = []
@@ -44,6 +48,45 @@ final class WorkoutEngine {
         LocalWorkoutStore.saveActiveSnapshot(nil)
         LocalWorkoutStore.saveLocalHistory([])
         LocalWorkoutStore.clearAllPendingPhotos()
+    }
+
+    func reconcileServerSession(_ serverSession: WorkoutSessionRecord) {
+        if activeSnapshot?.session.id == serverSession.id, serverSession.status == .completed {
+            notificationService.cancelPauseTimeoutReminder()
+            appBlocking.endWorkoutBlocking()
+            activeSnapshot = nil
+            LocalWorkoutStore.saveActiveSnapshot(nil)
+        }
+        localHistory.removeAll { $0.id == serverSession.id }
+        localHistory.insert(serverSession, at: 0)
+        localHistory.sort { $0.startedAt > $1.startedAt }
+        LocalWorkoutStore.saveLocalHistory(localHistory)
+    }
+
+    func syncUnlockCountIfNeeded() {
+        guard var snapshot = activeSnapshot else { return }
+        let consumed = appBlocking.consumePendingUnlockCount(currentSessionId: snapshot.session.id)
+        let latestUnlockCount = max(snapshot.session.unlockCount, consumed ?? ClockdSharedStore.unlockCount)
+        guard latestUnlockCount > snapshot.session.unlockCount || consumed != nil else { return }
+
+        let now = Date()
+        snapshot.session.unlockCount = latestUnlockCount
+        snapshot.session.clientUpdatedAt = now
+        activeSnapshot = snapshot
+        LocalWorkoutStore.saveActiveSnapshot(snapshot)
+
+        syncEngine.enqueue(
+            sessionId: snapshot.session.id,
+            kind: .sessionUpdate,
+            targetId: snapshot.session.id,
+            payload: SyncUpdateOperationPayload(
+                targetId: snapshot.session.id,
+                update: SessionUpdatePayload(
+                    unlockCount: latestUnlockCount,
+                    clientUpdatedAt: now
+                )
+            )
+        )
     }
 
     // MARK: - Reference Catalogs
@@ -164,6 +207,8 @@ final class WorkoutEngine {
         gymName: String?,
         tagIds: [UUID],
         crewIds: [UUID],
+        blockAppsDuringWorkouts: Bool,
+        allowUnlockAnyway: Bool,
         startPhoto: CapturedDualPhoto
     ) async {
         // Set before any await to prevent double-taps from creating duplicate sessions.
@@ -200,6 +245,12 @@ final class WorkoutEngine {
         let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanGym = gymName?.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let appsBlocked = appBlocking.beginWorkoutBlocking(
+            sessionId: sessionId,
+            blockDuringWorkouts: blockAppsDuringWorkouts,
+            allowUnlockAnyway: allowUnlockAnyway
+        )
+
         let record = WorkoutSessionRecord(
             id: sessionId,
             userId: userId,
@@ -225,6 +276,8 @@ final class WorkoutEngine {
             endPhotoPath: nil,
             endPhotoFrontPath: nil,
             endPhotoTakenAt: nil,
+            appsBlocked: appsBlocked,
+            unlockCount: 0,
             clientUpdatedAt: now,
             createdAt: nil,
             updatedAt: nil
@@ -260,6 +313,8 @@ final class WorkoutEngine {
             startPhotoPath: record.startPhotoPath,
             startPhotoFrontPath: record.startPhotoFrontPath,
             startPhotoTakenAt: record.startPhotoTakenAt,
+            appsBlocked: appsBlocked,
+            unlockCount: 0,
             clientUpdatedAt: now
         )
         syncEngine.enqueue(sessionId: sessionId, kind: .sessionInsert, targetId: sessionId, payload: insertPayload)
@@ -420,13 +475,16 @@ final class WorkoutEngine {
         // End at the exact moment the pause started; no end photo required for pause_timeout.
         snapshot.pauses[openIndex].endedAt = pauseStart
         let closedPause = snapshot.pauses[openIndex]
+        let finalUnlockCount = max(snapshot.session.unlockCount, ClockdSharedStore.unlockCount)
         snapshot.session.status = .completed
         snapshot.session.endedAt = pauseStart
         snapshot.session.endReason = .pauseTimeout
         snapshot.session.activeSeconds = snapshot.activeSeconds(at: pauseStart)
+        snapshot.session.unlockCount = finalUnlockCount
         snapshot.session.clientUpdatedAt = now
 
         notificationService.cancelPauseTimeoutReminder()
+        appBlocking.endWorkoutBlocking()
 
         syncEngine.enqueue(
             sessionId: snapshot.session.id,
@@ -445,6 +503,7 @@ final class WorkoutEngine {
                     endedAt: pauseStart,
                     activeSeconds: snapshot.session.activeSeconds,
                     endReason: .pauseTimeout,
+                    unlockCount: finalUnlockCount,
                     clientUpdatedAt: now
                 )
             )
@@ -692,6 +751,7 @@ final class WorkoutEngine {
         let endLocation = await locationService.requestOneShotLocation()
         let finalActiveSeconds = snapshot.activeSeconds(at: now)
         let cleanNotes = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalUnlockCount = max(snapshot.session.unlockCount, ClockdSharedStore.unlockCount)
 
         snapshot.session.status = .completed
         snapshot.session.endedAt = now
@@ -701,9 +761,11 @@ final class WorkoutEngine {
         snapshot.session.endPhotoPath = endBackPath
         snapshot.session.endPhotoFrontPath = endFrontPath
         snapshot.session.endPhotoTakenAt = endPhoto.takenAt
+        snapshot.session.unlockCount = finalUnlockCount
         snapshot.session.clientUpdatedAt = now
 
         notificationService.cancelPauseTimeoutReminder()
+        appBlocking.endWorkoutBlocking()
 
         if let endLocation {
             syncEngine.enqueue(
@@ -756,6 +818,7 @@ final class WorkoutEngine {
                     endPhotoPath: endBackPath,
                     endPhotoFrontPath: endFrontPath,
                     endPhotoTakenAt: endPhoto.takenAt,
+                    unlockCount: finalUnlockCount,
                     clientUpdatedAt: now
                 )
             )

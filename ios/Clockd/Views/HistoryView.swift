@@ -170,6 +170,12 @@ private struct SessionDetailSheet: View {
                         .font(.subheadline.monospaced())
                         .foregroundStyle(ClockdTheme.amber)
 
+                    if session.appsBlocked {
+                        Text("Apps blocked • Unlocks: \(session.unlockCount)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(ClockdTheme.textSecondary)
+                    }
+
                     if let startURL = photoURLs[session.startPhotoPath] {
                         AsyncImage(url: startURL) { img in
                             img.resizable().scaledToFit()

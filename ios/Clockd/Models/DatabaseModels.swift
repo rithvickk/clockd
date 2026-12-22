@@ -39,6 +39,8 @@ struct UserPreferences: Codable, Sendable, Equatable {
     var weeklyGoalSessions: Int
     var streakMinActiveMinutes: Int
     var restTimerDefaultSeconds: Int
+    var blockAppsDuringWorkouts: Bool
+    var allowUnlockAnyway: Bool
 
     enum CodingKeys: String, CodingKey {
         case timezone
@@ -47,6 +49,8 @@ struct UserPreferences: Codable, Sendable, Equatable {
         case weeklyGoalSessions = "weekly_goal_sessions"
         case streakMinActiveMinutes = "streak_min_active_minutes"
         case restTimerDefaultSeconds = "rest_timer_default_seconds"
+        case blockAppsDuringWorkouts = "block_apps_during_workouts"
+        case allowUnlockAnyway = "allow_unlock_anyway"
     }
 }
 
@@ -57,6 +61,8 @@ struct UserPreferencesUpdatePayload: Encodable, Sendable {
     var weeklyGoalSessions: Int?
     var streakMinActiveMinutes: Int?
     var restTimerDefaultSeconds: Int?
+    var blockAppsDuringWorkouts: Bool?
+    var allowUnlockAnyway: Bool?
 
     enum CodingKeys: String, CodingKey {
         case timezone
@@ -65,6 +71,8 @@ struct UserPreferencesUpdatePayload: Encodable, Sendable {
         case weeklyGoalSessions = "weekly_goal_sessions"
         case streakMinActiveMinutes = "streak_min_active_minutes"
         case restTimerDefaultSeconds = "rest_timer_default_seconds"
+        case blockAppsDuringWorkouts = "block_apps_during_workouts"
+        case allowUnlockAnyway = "allow_unlock_anyway"
     }
 }
 
@@ -115,6 +123,8 @@ struct WorkoutSessionRecord: Codable, Identifiable, Sendable, Equatable {
     var endPhotoPath: String?
     var endPhotoFrontPath: String?
     var endPhotoTakenAt: Date?
+    var appsBlocked: Bool
+    var unlockCount: Int
     var clientUpdatedAt: Date?
     var createdAt: Date?
     var updatedAt: Date?
@@ -144,6 +154,8 @@ struct WorkoutSessionRecord: Codable, Identifiable, Sendable, Equatable {
         case endPhotoPath = "end_photo_path"
         case endPhotoFrontPath = "end_photo_front_path"
         case endPhotoTakenAt = "end_photo_taken_at"
+        case appsBlocked = "apps_blocked"
+        case unlockCount = "unlock_count"
         case clientUpdatedAt = "client_updated_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -169,6 +181,8 @@ struct SessionInsertPayload: Codable, Sendable {
     let startPhotoPath: String
     let startPhotoFrontPath: String?
     let startPhotoTakenAt: Date
+    let appsBlocked: Bool
+    let unlockCount: Int
     let clientUpdatedAt: Date
 
     enum CodingKeys: String, CodingKey {
@@ -189,6 +203,8 @@ struct SessionInsertPayload: Codable, Sendable {
         case startPhotoPath = "start_photo_path"
         case startPhotoFrontPath = "start_photo_front_path"
         case startPhotoTakenAt = "start_photo_taken_at"
+        case appsBlocked = "apps_blocked"
+        case unlockCount = "unlock_count"
         case clientUpdatedAt = "client_updated_at"
     }
 }
@@ -206,6 +222,8 @@ struct SessionUpdatePayload: Codable, Sendable {
     var endPhotoPath: String?
     var endPhotoFrontPath: String?
     var endPhotoTakenAt: Date?
+    var appsBlocked: Bool?
+    var unlockCount: Int?
     var clientUpdatedAt: Date
 
     enum CodingKeys: String, CodingKey {
@@ -220,6 +238,8 @@ struct SessionUpdatePayload: Codable, Sendable {
         case endPhotoPath = "end_photo_path"
         case endPhotoFrontPath = "end_photo_front_path"
         case endPhotoTakenAt = "end_photo_taken_at"
+        case appsBlocked = "apps_blocked"
+        case unlockCount = "unlock_count"
         case clientUpdatedAt = "client_updated_at"
     }
 }

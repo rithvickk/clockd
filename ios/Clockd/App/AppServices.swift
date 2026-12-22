@@ -16,6 +16,7 @@ final class AppServices {
     let sync: OfflineSyncEngine
     let workout: WorkoutEngine
     let social: SocialService
+    let appBlocking: AppBlockingService
     let stats: StatsProviding
 
     var hasUnsyncedItems: Bool {
@@ -39,14 +40,28 @@ final class AppServices {
         )
 
         let authService = AuthService(supabase: client)
+        let appBlockingService = AppBlockingService()
         let workoutEngine = WorkoutEngine(
             supabase: client,
             syncEngine: syncEngine,
             locationService: locationService,
-            notificationService: notificationService
+            notificationService: notificationService,
+            appBlocking: appBlockingService
         )
         let socialService = SocialService(supabase: client)
 
+        syncEngine.onSessionAutoEndedByServer = { [weak workoutEngine] serverSession in
+            workoutEngine?.reconcileServerSession(serverSession)
+        }
+        appBlockingService.onUnlockObserved = { [weak workoutEngine] in
+            workoutEngine?.syncUnlockCountIfNeeded()
+        }
+        authService.onPreferencesChanged = { [weak appBlockingService] prefs in
+            appBlockingService?.syncPreferenceFlags(
+                blockDuringWorkouts: prefs.blockAppsDuringWorkouts,
+                allowUnlockAnyway: prefs.allowUnlockAnyway
+            )
+        }
         authService.onBeforeSignOut = {
             await notificationService.unregisterCurrentDeviceToken()
         }
@@ -64,6 +79,7 @@ final class AppServices {
         self.sync = syncEngine
         self.workout = workoutEngine
         self.social = socialService
+        self.appBlocking = appBlockingService
         self.stats = MockStatsProvider()
     }
 }

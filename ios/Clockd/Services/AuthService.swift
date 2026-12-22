@@ -19,6 +19,7 @@ final class AuthService {
 
     var onBeforeSignOut: (() async -> Void)?
     var onAfterSignOut: (() -> Void)?
+    var onPreferencesChanged: ((UserPreferences) -> Void)?
 
     private var currentNonce: String?
 
@@ -191,6 +192,7 @@ final class AuthService {
                 loadedPrefs.timezone = currentTZ
             }
             preferences = loadedPrefs
+            onPreferencesChanged?(loadedPrefs)
 
             let loadedNotifs: NotificationSettings = try await supabase
                 .from("notification_settings")
@@ -269,7 +271,9 @@ final class AuthService {
             defaultPrivacy: updated.defaultPrivacy,
             weeklyGoalSessions: updated.weeklyGoalSessions,
             streakMinActiveMinutes: updated.streakMinActiveMinutes,
-            restTimerDefaultSeconds: updated.restTimerDefaultSeconds
+            restTimerDefaultSeconds: updated.restTimerDefaultSeconds,
+            blockAppsDuringWorkouts: updated.blockAppsDuringWorkouts,
+            allowUnlockAnyway: updated.allowUnlockAnyway
         )
         do {
             try await supabase
@@ -278,6 +282,7 @@ final class AuthService {
                 .eq("user_id", value: userId.uuidString.lowercased())
                 .execute()
             preferences = updated
+            onPreferencesChanged?(updated)
         } catch {
             errorMessage = PostgrestErrorMapper.map(error, context: "preferences").userMessage
         }

@@ -26,7 +26,9 @@ struct RootView: View {
                 MainTabView(services: services)
                     .task(id: services.auth.currentUserId) {
                         guard let userId = services.auth.currentUserId else { return }
+                        services.appBlocking.refreshStatus()
                         services.workout.checkAndHandlePauseTimeoutIfNeeded()
+                        services.workout.syncUnlockCountIfNeeded()
                         await services.notifications.requestAuthorizationAndRegisterAPNs()
                         await services.workout.loadCatalogs(userId: userId)
                         await services.social.refreshAll(myUserId: userId)
@@ -36,7 +38,9 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
+                services.appBlocking.refreshStatus()
                 services.workout.checkAndHandlePauseTimeoutIfNeeded()
+                services.workout.syncUnlockCountIfNeeded()
                 Task {
                     await services.sync.drainQueue()
                 }
