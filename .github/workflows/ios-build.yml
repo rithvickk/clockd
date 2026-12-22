@@ -1,0 +1,115 @@
+# Builds the iOS app on a GitHub-hosted Mac, so the Swift code is compiled and
+# checked on every pull request without anyone needing a Mac.
+#
+# Builds for the iOS Simulator with code signing off: this proves the app
+# compiles. It does not sign or install anything (no Apple account needed).
+# Secrets.xcconfig isn't needed to compile; Base.xcconfig includes it optionally.
+
+name: iOS build
+
+on:
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch: # "Run workflow" button on the Actions tab
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (iOS Simulator)
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode version
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes | grep -i ios || true
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-${{ hashFiles('ios/Clockd.xcodeproj/project.pbxproj', 'ios/**/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project ios/Clockd.xcodeproj \
+            -scheme Clockd \
+            -clonedSourcePackagesDirPath .spm
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ios/Clockd.xcodeproj \
+            -scheme Clockd \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath .spm \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build.log
+
+      - name: Report errors and warnings
+        if: always()
+        run: |
+          touch build.log
+          root="$GITHUB_WORKSPACE/"
+          # Only our own code (skip warnings from Swift packages), one line per issue.
+          grep -E '^/.*:[0-9]+:[0-9]+: (error|warning): ' build.log \
+            | grep -v '/.spm/' \
+            | sed "s|$root||" \
+            | sort -u > issues.txt || true
+          errors=$(grep -c ': error: ' issues.txt || true)
+          warnings=$(grep -c ': warning: ' issues.txt || true)
+
+          {
+            echo "## iOS build"
+            echo ""
+            echo "**$errors errors, $warnings warnings** in our code."
+            echo ""
+            if [ -s issues.txt ]; then
+              echo '```'
+              cat issues.txt
+              echo '```'
+            fi
+            # Errors that aren't tied to a source line (project, package, linker).
+            if grep -qE '^(error|xcodebuild: error)' build.log; then
+              echo ""
+              echo "Other errors:"
+              echo '```'
+              grep -E '^(error|xcodebuild: error)' build.log | sort -u | head -50
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Inline annotations on the pull request's "Files changed" tab.
+          while IFS= read -r line; do
+            file=$(echo "$line" | cut -d: -f1)
+            ln=$(echo "$line" | cut -d: -f2)
+            col=$(echo "$line" | cut -d: -f3)
+            kind=$(echo "$line" | cut -d: -f4 | tr -d ' ')
+            msg=$(echo "$line" | cut -d: -f5- | sed 's/^ //')
+            echo "::$kind file=$file,line=$ln,col=$col::$msg"
+          done < issues.txt
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 14
