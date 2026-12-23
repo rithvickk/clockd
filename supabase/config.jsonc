@@ -469,6 +469,14 @@
     // },
   },
 
+  // Edge Functions. delete-account checks the user's token itself (auth.getUser),
+  // which works with both legacy and new JWT signing keys.
+  "functions": {
+    "delete-account": {
+      "verify_jwt": false
+    }
+  },
+
   "analytics": {
     "enabled": true,
     "port": 54327,

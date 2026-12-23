@@ -45,6 +45,44 @@ Studio runs at http://127.0.0.1:54323 once the stack is up.
    The iOS app reads them from a git-ignored xcconfig (set up in phase 2). Never
    put the service-role key in the app.
 
+## Deploy the Edge Functions
+
+After a function changes on `main` (and once at the start):
+
+```bash
+npx supabase functions deploy delete-account
+```
+
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` are provided
+to functions automatically. Unit tests (needs [Deno](https://deno.com)):
+`deno test supabase/functions/delete-account/`.
+
+## Moderating reports
+
+Apple expects reports to be acted on within 24 hours. Check daily in the
+dashboard's SQL editor:
+
+```sql
+select r.id, r.created_at, r.reason, r.details,
+       reporter.username as reporter, reported.username as reported,
+       r.session_id, c.body as comment, m.body as message
+from public.reports r
+join public.profiles reporter on reporter.id = r.reporter_id
+join public.profiles reported on reported.id = r.reported_user_id
+left join public.comments c on c.id = r.comment_id
+left join public.messages m on m.id = r.message_id
+where r.status = 'open'
+order by r.created_at;
+```
+
+To act: delete the offending row (comment, message, session), or ban the user
+under **Authentication → Users → … → Ban user**. Then close the report:
+
+```sql
+update public.reports set status = 'actioned', reviewed_at = now() where id = '<id>';
+-- or status = 'dismissed'
+```
+
 ## Apple setup (needed before Sign in with Apple works)
 
 Requires an Apple Developer account and a Mac with Xcode 16 or newer.

@@ -90,6 +90,8 @@ user, and sending them fails with a permission error (`42501`).
 | `friendship_status` | `pending`, `accepted` |
 | `crew_role` | `owner`, `member` |
 | `apns_environment` | `sandbox`, `production` |
+| `report_reason` | `spam`, `harassment`, `hate`, `nudity`, `violence`, `self_harm`, `impersonation`, `other` |
+| `report_status` | `open`, `actioned`, `dismissed` (read-only for the app) |
 
 ### Tables the app writes
 
@@ -213,6 +215,17 @@ Bucket **`avatars`** (public read): `{user_id}/avatar.jpg`; store the path in
 - `join_crew(code text) → uuid` (crew id). A wrong code raises `P0002`.
 - `register_device_token(p_token text, p_environment apns_environment, p_app_version text)`:
   token as lowercase hex; `sandbox` for debug builds, `production` for TestFlight/App Store.
+- `accept_terms() → timestamptz`: records that the user agreed to the terms
+  (server time; calling again keeps the first time). Read the result back from
+  `user_preferences.terms_accepted_at`.
+
+### Edge Functions
+
+- **`delete-account`** (POST, no body): `client.functions.invoke("delete-account")`
+  with the signed-in session. Deletes the user's photos, avatar, and every row
+  they own, then the login itself. `200 {"deleted": true}`; `401` not signed in;
+  `500` something failed and the account still exists (safe to retry). Not
+  queued: it needs a connection, so show an error when offline.
 
 ## The workout flow
 
@@ -298,6 +311,24 @@ in-progress session locally so a crash or force-quit restores it.
   recipient marks them read by setting `read_at`.
 - **Nudges** (friends only): insert `nudges (recipient_id)`. One per friend per
   day; a second one fails with `23505`, so show "already nudged today".
+- **Report** (required by the App Store): insert `reports (id, reason, details?)`
+  plus exactly one target: `session_id`, `comment_id`, `message_id`, or, for a
+  person, `reported_user_id`. For content, the server fills `reported_user_id`
+  itself. You can report what you can see: sessions and comments visible to you,
+  messages sent to you, any profile. `42501` = not allowed; `23505` = already
+  reported, so show it as success. Offer a Report action on every session card,
+  comment, message, and profile, with the reasons from `report_reason` and an
+  optional note (≤1000 chars). Afterwards, hide that item for the reporter and
+  offer to block the person. The reported user never sees reports.
+- **Terms** (required by the App Store before people can post to each other):
+  if `user_preferences.terms_accepted_at` is null, show the terms of use (no
+  tolerance for objectionable content or abusive users) with an Agree button
+  that calls `accept_terms()`. Don't allow the feed, comments, messages, or
+  sharing until it's set.
+- **Delete account** (required by the App Store): Settings → Delete account →
+  a confirmation that says it's permanent and removes workouts, photos, crews
+  you own, and messages → call `delete-account` → on `200`, clear everything
+  local exactly as sign-out does, and return to the sign-in screen.
 - **Privacy**: `private` (only you), `friends`, or `crew` (only the crews you pick,
   via `session_crews`). The database enforces it on every read. Don't filter
   in the app as a substitute.
@@ -314,8 +345,8 @@ of truth.
 
 | Code | Meaning in Clockd |
 |---|---|
-| `23505` | duplicate: username taken, a session already running, already friends/requested, already nudged today, duplicate tag or exercise name |
-| `23514` | validation: missing start/end photo, bad username format, active time > elapsed, missing mode settings |
+| `23505` | duplicate: username taken, a session already running, already friends/requested, already nudged today, duplicate tag or exercise name, already reported (treat as success) |
+| `23514` | validation: missing start/end photo, bad username format, active time > elapsed, missing mode settings, reporting yourself |
 | `22023` | invalid time zone, or trying to reopen a completed session |
 | `42501` | not allowed: RLS denied, or you sent a column you can't write |
 | `P0002` | invalid crew invite code |

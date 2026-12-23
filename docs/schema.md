@@ -40,7 +40,7 @@ erDiagram
 | Table | What it holds | Who can read | Who can write |
 |---|---|---|---|
 | `profiles` | username (unique, lowercase), display name, avatar path, home gym | every signed-in user, except across a block | the user (not `id`) |
-| `user_preferences` | time zone, kg/lb, default privacy, weekly goal (sessions/week), streak minimum minutes, rest-timer default, app blocking during workouts (on/off) and whether unlocking anyway is allowed | the user | the user |
+| `user_preferences` | time zone, kg/lb, default privacy, weekly goal (sessions/week), streak minimum minutes, rest-timer default, app blocking during workouts (on/off) and whether unlocking anyway is allowed, when the user accepted the terms (`terms_accepted_at`, set only by `accept_terms()`) | the user | the user |
 | `notification_settings` | one on/off flag per push type | the user | the user |
 | `device_tokens` | APNs tokens (sandbox/production) | the user | via `register_device_token()`; the user can delete |
 
@@ -81,6 +81,14 @@ session exercise, and a session exercise can't move to another session.
 | `kudos`, `comments` | on sessions | only on sessions you can see; no kudos on your own; content from blocked users is hidden |
 | `messages` | 1-on-1, friends only | only the two people read it; the recipient marks it read |
 | `nudges` | sender → recipient, per day | friends only; unique per sender, recipient, and the sender's local date |
+| `reports` | reporter → a user, session, comment, or message, with a reason | only content the reporter can see; the server fills in who's reported; one report per reporter and target; only the reporter reads it; moderators review in the dashboard |
+
+### Account deletion
+
+The `delete-account` Edge Function (`supabase/functions/delete-account/`) lists the
+user's files with `account_storage_objects()`, removes them through the Storage
+API, then deletes the auth user. Every table cascades from there, including crews
+the user owned. `01100-account-deletion.test.sql` checks that nothing is left.
 
 ## Privacy rule
 
