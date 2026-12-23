@@ -199,6 +199,12 @@ policy checks you own the session). Display photos with signed URLs
 (`createSignedURL(path:expiresIn:)`, or `createSignedURLs` for lists); never
 assume public URLs. Compress to roughly 1600 px on the long edge, JPEG quality ~0.8.
 
+Deleting a session doesn't delete its photos: the database can't remove storage
+files. After the session delete succeeds, remove the photo paths it had from
+`session-photos` (`remove(paths:)`); queue this like any other write. Nobody else
+can see the photos once the session row is gone, so a failed cleanup is wasted
+space, not a leak.
+
 Bucket **`avatars`** (public read): `{user_id}/avatar.jpg`; store the path in
 `profiles.avatar_path`.
 

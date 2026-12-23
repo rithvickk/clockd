@@ -65,8 +65,8 @@ a completed session must have an end photo, unless the server auto-ended it afte
 a long pause (`end_reason = 'pause_timeout'`); photo paths must be inside that
 session's own storage folder.
 
-Ids are UUIDs the phone can generate, so a session recorded offline is upserted
-when it syncs. `sets` and `session_exercises` copy `user_id`/`session_id`/`exercise_id`
+Ids are UUIDs the phone generates, so a session recorded offline is inserted
+with the same id when it syncs, and a retried insert is a no-op. `sets` and `session_exercises` copy `user_id`/`session_id`/`exercise_id`
 from their parent with triggers, so they can't be forged and stats can filter
 without joins. Only the owner can edit or delete them; a set can't move to another
 session exercise, and a session exercise can't move to another session.
@@ -125,9 +125,28 @@ who's friends with whom.
 | One running session per user | unique `sessions (user_id) where in_progress or paused` |
 | Auto-end job | `sessions (id) where paused`, `session_pauses (session_id, started_at desc) where ended_at is null` |
 
+Every foreign key also has an index, so deleting an account (which cascades
+from `profiles`) or a custom exercise never scans a whole table.
+
+## Conventions
+
+`supabase/tests/database/00900-conventions.test.sql` checks the catalog, so a new
+migration that breaks one of these fails the tests:
+
+- every foreign key has an index;
+- every function sets `search_path`;
+- no function in `public` or `private` is executable by `anon` (Postgres grants
+  execute to `PUBLIC` by default: each new function needs
+  `revoke all on function ... from public, anon`, then grants `authenticated`);
+- policies call `(select auth.uid())`, not `auth.uid()` per row;
+- every table with `updated_at` has the `set_updated_at` trigger;
+- nothing in `public` is granted to `PUBLIC`.
+
+`00100-rls-coverage` adds: RLS on every table, a select policy on every table,
+and no table or column grants to `anon`.
+
 ## Coming in later phases
 
-- Phase 2: sync conflict handling.
 - Phase 3: stats views/functions, streak calculation, PR detection trigger.
 - Phase 5: feed and leaderboard functions, Realtime presence and message channels.
 - Phase 6: notification Edge Function and the triggers that call it.
