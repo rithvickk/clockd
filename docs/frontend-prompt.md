@@ -80,7 +80,7 @@ user, and sending them fails with a permission error (`42501`).
 | `privacy_level` | `private`, `friends`, `crew` |
 | `session_mode` | `stopwatch`, `countdown`, `interval` |
 | `session_status` | `in_progress`, `paused`, `completed` |
-| `session_end_reason` | `user`, `pause_timeout`, `countdown_complete`, `intervals_complete` |
+| `session_end_reason` | `user`, `pause_timeout`, `countdown_complete`, `intervals_complete`, `abandoned` (server only) |
 | `pause_reason` | `manual`, `backgrounded` |
 | `checkin_moment` | `start`, `end` |
 | `weight_unit` | `kg`, `lb` |
@@ -90,6 +90,8 @@ user, and sending them fails with a permission error (`42501`).
 | `friendship_status` | `pending`, `accepted` |
 | `crew_role` | `owner`, `member` |
 | `apns_environment` | `sandbox`, `production` |
+| `report_reason` | `spam`, `harassment`, `hate`, `nudity`, `violence`, `self_harm`, `impersonation`, `other` |
+| `report_status` | `open`, `actioned`, `dismissed` (read-only for the app) |
 
 ### Tables the app writes
 
@@ -121,7 +123,13 @@ Which apps to block is a Screen Time selection that stays on the device; it is n
 | `privacy` | omit to use the user's default |
 | `title` (≤100), `gym_name` (≤100), `notes` (≤5000) | optional. `gym_name` is the only location info other users see |
 | `start_photo_path`, `start_photo_front_path`, `start_photo_taken_at` | **start photo required** on insert (front is optional) |
-| `end_photo_path`, `end_photo_front_path`, `end_photo_taken_at` | **required when completing**, unless `end_reason = pause_timeout` |
+| `end_photo_path`, `end_photo_front_path`, `end_photo_taken_at` | **required when completing**, unless the server ended it (`pause_timeout`, `abandoned`) |
+
+Once a session is `completed`, its timing is final: updates to `started_at`,
+`ended_at`, `active_seconds`, `end_reason`, `timezone`, and the mode settings are
+ignored (no error; the server keeps its values, so re-fetch the row after
+syncing). Title, notes, privacy, gym name, and photos stay editable. `started_at`
+and `ended_at` more than an hour in the future fail with `23514`.
 | `apps_blocked` | boolean, default `false`. Set `true` when apps were blocked during this session |
 | `unlock_count` | integer ≥ 0, default 0. How many times the user unlocked the blocked apps anyway. Send the device's running total, not an increment |
 | `client_updated_at` | when the user last changed it on the device |
@@ -193,7 +201,8 @@ Bucket **`session-photos`** (private, JPEG or HEIC, ≤10 MB). Paths, exactly:
 ```
 
 `user_id` and `session_id` are lowercase UUID strings. The database rejects
-photo paths outside the session's own folder. Upload with `upsert: true`. The
+photo paths outside the session's own folder, and Storage accepts only these four
+file names (anything else is a 403). Upload with `upsert: true`. The
 session row must exist on the server before its photos upload (the storage
 policy checks you own the session). Display photos with signed URLs
 (`createSignedURL(path:expiresIn:)`, or `createSignedURLs` for lists); never
@@ -205,7 +214,7 @@ files. After the session delete succeeds, remove the photo paths it had from
 can see the photos once the session row is gone, so a failed cleanup is wasted
 space, not a leak.
 
-Bucket **`avatars`** (public read): `{user_id}/avatar.jpg`; store the path in
+Bucket **`avatars`** (public read): exactly `{user_id}/avatar.jpg` (other names are refused); store the path in
 `profiles.avatar_path`.
 
 ### RPC functions
@@ -213,6 +222,17 @@ Bucket **`avatars`** (public read): `{user_id}/avatar.jpg`; store the path in
 - `join_crew(code text) → uuid` (crew id). A wrong code raises `P0002`.
 - `register_device_token(p_token text, p_environment apns_environment, p_app_version text)`:
   token as lowercase hex; `sandbox` for debug builds, `production` for TestFlight/App Store.
+- `accept_terms() → timestamptz`: records that the user agreed to the terms
+  (server time; calling again keeps the first time). Read the result back from
+  `user_preferences.terms_accepted_at`.
+
+### Edge Functions
+
+- **`delete-account`** (POST, no body): `client.functions.invoke("delete-account")`
+  with the signed-in session. Deletes the user's photos, avatar, and every row
+  they own, then the login itself. `200 {"deleted": true}`; `401` not signed in;
+  `500` something failed and the account still exists (safe to retry). Not
+  queued: it needs a connection, so show an error when offline.
 
 ## The workout flow
 
@@ -247,6 +267,13 @@ Bucket **`avatars`** (public read): `{user_id}/avatar.jpg`; store the path in
    (`user`/`countdown_complete`/`intervals_complete`), final `active_seconds`,
    end photo paths and `end_photo_taken_at`; insert the `session_locations` end
    row; upload the photos.
+7. **Abandoned**: if a session is still running or paused 12 hours after it
+   started and the server hasn't heard about it for 12 hours (dead phone,
+   deleted app), the server ends it: `end_reason = abandoned`, `ended_at` = the
+   last time it was updated, no end photo. On launch and after sign-in, fetch
+   your sessions with `status` in (`in_progress`, `paused`). If one exists that
+   this phone doesn't know about, offer to finish it (end photo) or discard it
+   (delete), because otherwise inserting a new session fails with `23505`.
 
 ### Timer correctness
 
@@ -298,6 +325,24 @@ in-progress session locally so a crash or force-quit restores it.
   recipient marks them read by setting `read_at`.
 - **Nudges** (friends only): insert `nudges (recipient_id)`. One per friend per
   day; a second one fails with `23505`, so show "already nudged today".
+- **Report** (required by the App Store): insert `reports (id, reason, details?)`
+  plus exactly one target: `session_id`, `comment_id`, `message_id`, or, for a
+  person, `reported_user_id`. For content, the server fills `reported_user_id`
+  itself. You can report what you can see: sessions and comments visible to you,
+  messages sent to you, any profile. `42501` = not allowed; `23505` = already
+  reported, so show it as success. Offer a Report action on every session card,
+  comment, message, and profile, with the reasons from `report_reason` and an
+  optional note (≤1000 chars). Afterwards, hide that item for the reporter and
+  offer to block the person. The reported user never sees reports.
+- **Terms** (required by the App Store before people can post to each other):
+  if `user_preferences.terms_accepted_at` is null, show the terms of use (no
+  tolerance for objectionable content or abusive users) with an Agree button
+  that calls `accept_terms()`. Don't allow the feed, comments, messages, or
+  sharing until it's set.
+- **Delete account** (required by the App Store): Settings → Delete account →
+  a confirmation that says it's permanent and removes workouts, photos, crews
+  you own, and messages → call `delete-account` → on `200`, clear everything
+  local exactly as sign-out does, and return to the sign-in screen.
 - **Privacy**: `private` (only you), `friends`, or `crew` (only the crews you pick,
   via `session_crews`). The database enforces it on every read. Don't filter
   in the app as a substitute.
@@ -314,8 +359,9 @@ of truth.
 
 | Code | Meaning in Clockd |
 |---|---|
-| `23505` | duplicate: username taken, a session already running, already friends/requested, already nudged today, duplicate tag or exercise name |
-| `23514` | validation: missing start/end photo, bad username format, active time > elapsed, missing mode settings |
+| `23505` | duplicate: username taken, a session already running, already friends/requested, already nudged today, duplicate tag or exercise name, already reported (treat as success) |
+| `23514` | validation: missing start/end photo, bad username format, active time > elapsed, missing mode settings, a time more than an hour in the future, reporting yourself |
+| `23503` | still in use: deleting a custom exercise that has been logged. Tell the user it's in their history |
 | `22023` | invalid time zone, or trying to reopen a completed session |
 | `42501` | not allowed: RLS denied, or you sent a column you can't write |
 | `P0002` | invalid crew invite code |

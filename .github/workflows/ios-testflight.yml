@@ -1,0 +1,160 @@
+# Signs the iOS app and uploads it to TestFlight from a GitHub-hosted Mac, so
+# the team can install real builds on their iPhones without owning a Mac.
+#
+# Run it from the Actions tab: "iOS TestFlight" -> "Run workflow".
+# Signing is automatic (Xcode cloud signing with an App Store Connect API key),
+# so there are no certificates or profiles to manage by hand.
+#
+# Repository secrets it needs (Settings -> Secrets and variables -> Actions):
+#   APPLE_TEAM_ID             10-character Team ID (developer.apple.com -> Membership)
+#   ASC_KEY_ID                App Store Connect API key ID (Users and Access -> Integrations)
+#   ASC_ISSUER_ID             the issuer ID shown above the keys list
+#   ASC_KEY_P8                the full text of the downloaded AuthKey_XXXX.p8 file
+#   SUPABASE_URL              https://<project-ref>.supabase.co  (no path)
+#   SUPABASE_PUBLISHABLE_KEY  the project's publishable key
+# The API key needs the Admin role (cloud signing creates the distribution certificate).
+
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Archive and upload
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check secrets
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          missing=""
+          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 SUPABASE_URL SUPABASE_PUBLISHABLE_KEY; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (Settings -> Secrets and variables -> Actions)"
+            exit 1
+          fi
+          case "$SUPABASE_URL" in
+            https://*.supabase.co) ;;
+            *) echo "::error::SUPABASE_URL must look like https://<project-ref>.supabase.co with no path"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Write Secrets.xcconfig and the API key
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          # In xcconfig files `//` starts a comment, so the URL is written https:/$()/host.
+          host="${SUPABASE_URL#https://}"
+          host="${host%/}"
+          printf 'SUPABASE_URL = https:/$()/%s\nSUPABASE_PUBLISHABLE_KEY = %s\n' "$host" "$SUPABASE_PUBLISHABLE_KEY" \
+            > ios/Config/Secrets.xcconfig
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-${{ hashFiles('ios/Clockd.xcodeproj/project.pbxproj', 'ios/**/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Archive
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project ios/Clockd.xcodeproj \
+            -scheme Clockd \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Clockd.xcarchive" \
+            -clonedSourcePackagesDirPath .spm \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            2>&1 | tee archive.log
+
+      - name: Upload to App Store Connect
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Clockd.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            2>&1 | tee -a archive.log
+          {
+            echo "## TestFlight"
+            echo ""
+            echo "Uploaded build **${{ github.run_number }}**. It appears in App Store Connect -> TestFlight"
+            echo "after Apple finishes processing (usually 5-30 minutes)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8" ios/Config/Secrets.xcconfig
+
+      - name: Show errors
+        if: failure()
+        run: |
+          touch archive.log
+          {
+            echo "## TestFlight upload failed"
+            echo '```'
+            grep -E 'error:|Error Domain|No profiles|requires a provisioning|Missing required icon|ITMS-' archive.log | sort -u | head -40
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-log
+          path: archive.log
+          retention-days: 14
