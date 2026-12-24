@@ -61,9 +61,14 @@ Signing up creates all three user rows (trigger on `auth.users`).
 | `personal_records` | heaviest weight for a rep count, and Epley estimated 1RM; written by the server only (phase 3) |
 
 **Photo rules** (enforced by the database): a session must have a start photo;
-a completed session must have an end photo, unless the server auto-ended it after
-a long pause (`end_reason = 'pause_timeout'`); photo paths must be inside that
-session's own storage folder.
+a completed session must have an end photo, unless the server ended it (after a
+long pause, `pause_timeout`, or when abandoned, `abandoned`); photo paths must be
+inside that session's own storage folder, and Storage accepts only the four
+check-in file names.
+
+**Timing rules**: once completed, a session's start, end, active time, end reason,
+time zone, and mode settings are final (later updates to them are ignored, without
+an error). Start and end can't be more than an hour in the future.
 
 Ids are UUIDs the phone generates, so a session recorded offline is inserted
 with the same id when it syncs, and a retried insert is a no-op. `sets` and `session_exercises` copy `user_id`/`session_id`/`exercise_id`
@@ -111,12 +116,13 @@ who's friends with whom.
 | Bucket | Path | Access |
 |---|---|---|
 | `session-photos` (private, 10 MB, jpeg/heic) | `{user_id}/{session_id}/{start\|end}-{back\|front}.jpg` | upload: owner, for a session they own. Read: whoever can see the session |
-| `avatars` (public read, 5 MB) | `{user_id}/…` | upload: owner |
+| `avatars` (public read, 5 MB) | `{user_id}/avatar.jpg` (only that name) | upload: owner |
 
 ## Scheduled jobs (pg_cron)
 
 | Job | Schedule | What it does |
 |---|---|---|
+| `end-abandoned-sessions` | every 15 minutes | `private.end_abandoned_sessions()`: completes sessions still running or paused 12 hours after they started with no update for 12 hours (dead phone, deleted app). `ended_at` = the last update, `end_reason = 'abandoned'`, active time capped, open pauses closed. Otherwise such a session would block the user from starting another |
 | `auto-end-paused-sessions` | every minute | `private.auto_end_paused_sessions()`: completes every session whose open pause started more than 20 minutes ago. `ended_at` = the pause start, `end_reason = 'pause_timeout'` (no end photo needed), `active_seconds` capped at the time before the pause, and the open pause closed at the same moment. Sessions marked paused with no open pause row on the server are left for the phone |
 
 ## Indexes for the hot paths

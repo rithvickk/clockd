@@ -80,7 +80,7 @@ user, and sending them fails with a permission error (`42501`).
 | `privacy_level` | `private`, `friends`, `crew` |
 | `session_mode` | `stopwatch`, `countdown`, `interval` |
 | `session_status` | `in_progress`, `paused`, `completed` |
-| `session_end_reason` | `user`, `pause_timeout`, `countdown_complete`, `intervals_complete` |
+| `session_end_reason` | `user`, `pause_timeout`, `countdown_complete`, `intervals_complete`, `abandoned` (server only) |
 | `pause_reason` | `manual`, `backgrounded` |
 | `checkin_moment` | `start`, `end` |
 | `weight_unit` | `kg`, `lb` |
@@ -123,7 +123,13 @@ Which apps to block is a Screen Time selection that stays on the device; it is n
 | `privacy` | omit to use the user's default |
 | `title` (≤100), `gym_name` (≤100), `notes` (≤5000) | optional. `gym_name` is the only location info other users see |
 | `start_photo_path`, `start_photo_front_path`, `start_photo_taken_at` | **start photo required** on insert (front is optional) |
-| `end_photo_path`, `end_photo_front_path`, `end_photo_taken_at` | **required when completing**, unless `end_reason = pause_timeout` |
+| `end_photo_path`, `end_photo_front_path`, `end_photo_taken_at` | **required when completing**, unless the server ended it (`pause_timeout`, `abandoned`) |
+
+Once a session is `completed`, its timing is final: updates to `started_at`,
+`ended_at`, `active_seconds`, `end_reason`, `timezone`, and the mode settings are
+ignored (no error; the server keeps its values, so re-fetch the row after
+syncing). Title, notes, privacy, gym name, and photos stay editable. `started_at`
+and `ended_at` more than an hour in the future fail with `23514`.
 | `apps_blocked` | boolean, default `false`. Set `true` when apps were blocked during this session |
 | `unlock_count` | integer ≥ 0, default 0. How many times the user unlocked the blocked apps anyway. Send the device's running total, not an increment |
 | `client_updated_at` | when the user last changed it on the device |
@@ -195,7 +201,8 @@ Bucket **`session-photos`** (private, JPEG or HEIC, ≤10 MB). Paths, exactly:
 ```
 
 `user_id` and `session_id` are lowercase UUID strings. The database rejects
-photo paths outside the session's own folder. Upload with `upsert: true`. The
+photo paths outside the session's own folder, and Storage accepts only these four
+file names (anything else is a 403). Upload with `upsert: true`. The
 session row must exist on the server before its photos upload (the storage
 policy checks you own the session). Display photos with signed URLs
 (`createSignedURL(path:expiresIn:)`, or `createSignedURLs` for lists); never
@@ -207,7 +214,7 @@ files. After the session delete succeeds, remove the photo paths it had from
 can see the photos once the session row is gone, so a failed cleanup is wasted
 space, not a leak.
 
-Bucket **`avatars`** (public read): `{user_id}/avatar.jpg`; store the path in
+Bucket **`avatars`** (public read): exactly `{user_id}/avatar.jpg` (other names are refused); store the path in
 `profiles.avatar_path`.
 
 ### RPC functions
@@ -260,6 +267,13 @@ Bucket **`avatars`** (public read): `{user_id}/avatar.jpg`; store the path in
    (`user`/`countdown_complete`/`intervals_complete`), final `active_seconds`,
    end photo paths and `end_photo_taken_at`; insert the `session_locations` end
    row; upload the photos.
+7. **Abandoned**: if a session is still running or paused 12 hours after it
+   started and the server hasn't heard about it for 12 hours (dead phone,
+   deleted app), the server ends it: `end_reason = abandoned`, `ended_at` = the
+   last time it was updated, no end photo. On launch and after sign-in, fetch
+   your sessions with `status` in (`in_progress`, `paused`). If one exists that
+   this phone doesn't know about, offer to finish it (end photo) or discard it
+   (delete), because otherwise inserting a new session fails with `23505`.
 
 ### Timer correctness
 
@@ -346,7 +360,8 @@ of truth.
 | Code | Meaning in Clockd |
 |---|---|
 | `23505` | duplicate: username taken, a session already running, already friends/requested, already nudged today, duplicate tag or exercise name, already reported (treat as success) |
-| `23514` | validation: missing start/end photo, bad username format, active time > elapsed, missing mode settings, reporting yourself |
+| `23514` | validation: missing start/end photo, bad username format, active time > elapsed, missing mode settings, a time more than an hour in the future, reporting yourself |
+| `23503` | still in use: deleting a custom exercise that has been logged. Tell the user it's in their history |
 | `22023` | invalid time zone, or trying to reopen a completed session |
 | `42501` | not allowed: RLS denied, or you sent a column you can't write |
 | `P0002` | invalid crew invite code |
